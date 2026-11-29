@@ -28,3 +28,5 @@ skills-lock.json
 
 .envrc
 ci-tools/node_modules/
+integrations/opencode/node_modules/
+integrations/opencode/dist/

@@ -13,6 +13,8 @@ help:
 	@echo "  lint             Check code style with ruff"
 	@echo "  format           Auto-fix code formatting with ruff"
 	@echo "  format-check     Check formatting without changes"
+	@echo "  build-opencode   Build the native OpenCode V2 skill adapter"
+	@echo "  test-opencode    Test the adapter, npm package and OpenCode runtime"
 	@echo "  clean            Remove build artifacts and caches"
 	@echo ""
 	@echo "Docker:"
@@ -155,12 +157,19 @@ docker-codex-asta: docker
 		exec bash'
 
 # Quick check before commit
-check: format-check lint test-unit
+check: format-check lint test-unit test-opencode
 	@echo "All checks passed!"
 
 # Full CI check
-ci: format-check lint test check-skills
+ci: format-check lint test check-skills test-opencode
 	@echo "Full CI checks passed!"
+
+.PHONY: build-opencode test-opencode
+build-opencode:
+	cd integrations/opencode && npm ci && npm run build
+
+test-opencode:
+	cd integrations/opencode && npm ci && npm test
 
 # Workspace checks: ownership is tests/workspace; tools contains real render tests.
 # CI supplies one shard per GitHub job. Local default runs the complete target.

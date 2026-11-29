@@ -2,7 +2,7 @@
 # copy-transcripts.sh — copy coding-agent conversation transcripts for a
 # project into a destination directory, organized by agent.
 #
-# Detects transcripts from three coding agents (Claude Code, Codex CLI, Cursor)
+# Detects transcripts from Claude Code, Codex CLI, Cursor and OpenCode
 # and copies any that match the given project directory. Each agent's files
 # land in their own subdirectory of DEST_DIR.
 #
@@ -12,10 +12,10 @@
 # Where:
 #   PROJECT_DIR — absolute path to the user's project (cwd at the time of work)
 #   DEST_DIR    — directory to write transcripts into (created if missing).
-#                 Subdirectories created: claude-code/, codex/, cursor/
+#                 Subdirectories created: claude-code/, codex/, cursor/, opencode/
 #
 # Output (stdout, key: value lines, one block per agent):
-#   agent:   claude-code | codex | cursor
+#   agent:   claude-code | codex | cursor | opencode
 #   status:  copied | none | unsupported
 #   count:   <n>            (only when status=copied)
 #   path:    <dest path>    (only when status=copied)
@@ -119,6 +119,31 @@ if [ -d "$cursor_src" ]; then
   fi
 else
   printf 'agent: cursor\nstatus: none\nreason: no .cursor-chat directory in project (use Cursor'\''s Export Chat to populate it)\n\n'
+fi
+
+# ── OpenCode ─────────────────────────────────────────────────────────────────
+# Use explicit exports, not the server database. The user/agent exports selected
+# project sessions with `opencode session export <session-id>` into this folder.
+opencode_src="$PROJECT_DIR/.opencode-chat"
+if [ -d "$opencode_src" ]; then
+  out="$DEST_DIR/opencode"
+  mkdir -p "$out"
+  count=0
+  while IFS= read -r -d '' f; do
+    rel=${f#"$opencode_src"/}
+    d="$out/$rel"
+    mkdir -p "$(dirname "$d")"
+    cp "$f" "$d"
+    count=$((count + 1))
+  done < <(find "$opencode_src" -type f -name '*.json' -print0 2>/dev/null)
+  if [ "$count" -gt 0 ]; then
+    printf 'agent: opencode\nstatus: copied\ncount: %d\npath: %s\n\n' "$count" "$out"
+  else
+    rmdir "$out" 2>/dev/null || true
+    printf 'agent: opencode\nstatus: none\n\n'
+  fi
+else
+  printf 'agent: opencode\nstatus: none\nreason: export selected sessions into .opencode-chat first\n\n'
 fi
 
 # ── Summary ──────────────────────────────────────────────────────────────────

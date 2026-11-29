@@ -36,6 +36,31 @@ Skills for developers wishing to contribute to the `asta-tools` or `asta-flows` 
 
 ## Installation
 
+### OpenCode V2
+
+Use the [native OpenCode adapter](integrations/opencode/README.md) for
+hidden-by-default skills with project-local enable/disable controls:
+
+```sh
+make build-opencode
+```
+
+Add the built `integrations/opencode` directory's absolute path to `plugins` in
+your research project's `opencode.jsonc` (or your global OpenCode configuration),
+then reload OpenCode. Select only the skills you want advertised:
+
+```text
+/asta-skills enable asta-tools-find-literature
+/asta-skills enable-bundle asta-flows
+/asta-skills disable asta-tools-find-literature
+```
+
+Disabled skills remain callable explicitly, for example with
+`@asta-tools-find-literature`. No Asta skills are advertised by default.
+See the adapter guide for installation, CLI setup, permissions and context lifetime.
+
+### Claude Code and other agents
+
 ```commandline
 # Whole plugin (skills + hooks) into your agent's native plugin system.
 npx plugins add allenai/asta-plugins

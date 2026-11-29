@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a native OpenCode V2 adapter with all 27 Asta skills hidden but explicitly callable by default, project-local individual/bundle visibility controls, an `asta-skills` CLI and `/asta-skills` command, CLI diagnostics/setup, portable handoff IDs and bundled supporting resources. Preserve the Claude distribution and support explicit OpenCode transcript exports in research-challenge submissions.
+
 - Workspace repo setup makes a repo internal when the request came from a chat channel anyone in the organization can join, and private for a private channel, a direct message or a request from elsewhere, unless the request says which; it never makes one public by default.
 - The shared site workflow resolves annotated release tags to commits before installing the CLI or downloading workspace assets. The build stops with a resolver error if GitHub cannot supply the exact workflow revision after retries. For workspaces pinned to `v0.129.0`, update the workflow pin in `.github/workflows/docs.yml` to `v0.130.0`.
 - Dependabot's weekly updates to the `skills` CLI in the dev container auto-merge after required CI passes, including the dev container smoke tests.

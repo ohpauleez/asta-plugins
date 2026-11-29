@@ -1,0 +1,35 @@
+{
+  "name": "opencode-asta",
+  "version": "0.130.0",
+  "description": "Scientific research skills for OpenCode V2, hidden by default with project-local selection",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./server": "./dist/index.js",
+    "./tui": "./tui.js",
+    "./rpc": "./rpc.js"
+  },
+  "bin": {
+    "asta-skills": "./dist/cli.js"
+  },
+  "files": ["index.js", "tui.js", "rpc.js", "dist", "examples", "README.md"],
+  "scripts": {
+    "build": "node scripts/clean.mjs && tsc && node scripts/build-skills.mjs",
+    "check": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.0.15",
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "@opencode/cli": "2.0.15",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

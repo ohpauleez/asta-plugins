@@ -38,6 +38,8 @@ WORKSPACE_DOCS_WORKFLOW_FILE = (
     / "docs.yml"
 )
 WORKSPACE_GUIDE_FILE = WORKSPACE_DOCS_WORKFLOW_FILE.with_name("DEVELOPER.md")
+OPENCODE_PACKAGE_FILE = PROJECT_ROOT / "integrations" / "opencode" / "package.json"
+OPENCODE_LOCK_FILE = OPENCODE_PACKAGE_FILE.with_name("package-lock.json")
 
 # Matches the asta package's version line in uv.lock. The asta package is the
 # editable root, so `name = "asta"` is unique within the lockfile.
@@ -117,6 +119,8 @@ def check_version_consistency() -> bool:
     hook_version = get_hook_version()
     asta_cli_skill_versions = get_asta_cli_skill_versions()
     workspace_workflow_version = get_workspace_workflow_version()
+    opencode_version = json.loads(OPENCODE_PACKAGE_FILE.read_text())["version"]
+    opencode_lock = json.loads(OPENCODE_LOCK_FILE.read_text())
 
     mismatch = False
 
@@ -146,6 +150,13 @@ def check_version_consistency() -> bool:
     if workspace_workflow_version != init_version:
         mismatch = True
 
+    if (
+        opencode_version != init_version
+        or opencode_lock["version"] != init_version
+        or opencode_lock["packages"][""]["version"] != init_version
+    ):
+        mismatch = True
+
     if mismatch:
         print(f"{RED}Error: Version mismatch detected:{NC}")
         print(f"  src/asta/__init__.py:            {init_version}")
@@ -159,6 +170,8 @@ def check_version_consistency() -> bool:
             f"  skills/asta-cli/SKILL.md:        {', '.join(asta_cli_skill_versions)}"
         )
         print(f"  workspace/assets/docs.yml:       {workspace_workflow_version}")
+        print(f"  integrations/opencode:           {opencode_version}")
+        print(f"  opencode/package-lock.json:      {opencode_lock['version']}")
         print()
         print("Run 'make set-version VERSION=x.y.z' to sync versions")
         return False
@@ -216,6 +229,15 @@ def set_version(new_version: str) -> bool:
     for plugin in data["plugins"]:
         plugin["version"] = new_version
     MARKETPLACE_FILE.write_text(json.dumps(data, indent=2) + "\n")
+
+    print("Updating OpenCode adapter package and lockfile...")
+    data = json.loads(OPENCODE_PACKAGE_FILE.read_text())
+    data["version"] = new_version
+    OPENCODE_PACKAGE_FILE.write_text(json.dumps(data, indent=2) + "\n")
+    data = json.loads(OPENCODE_LOCK_FILE.read_text())
+    data["version"] = new_version
+    data["packages"][""]["version"] = new_version
+    OPENCODE_LOCK_FILE.write_text(json.dumps(data, indent=2) + "\n")
 
     # Update uv.lock — run `uv lock` so the lockfile is internally consistent
     # rather than regex-poking a single field.

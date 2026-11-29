@@ -6,8 +6,9 @@ the linked docs.
 
 ## Overview
 
-Asta is a CLI-first package (`src/asta/`) with three Claude Code plugins
-(`plugins/asta-tools`, `plugins/asta-flows`, `plugins/asta-dev`). The CLI is a
+Asta is a CLI-first package (`src/asta/`) with four skill bundles
+(`plugins/asta-tools`, `plugins/asta-flows`, `plugins/asta-assistant`, `plugins/asta-dev`),
+a Claude marketplace and a native OpenCode V2 adapter (`integrations/opencode`). The CLI is a
 thin Click wrapper around stdlib-only core API clients; the plugins ship the skills
 and hooks that drive agents to call the CLI. Read the source tree directly for the
 current layout — `pyproject.toml` is the source of truth for build config.
@@ -37,7 +38,7 @@ builds. All other events deploy as before.
 
 ## Development Setup
 
-Prerequisites: Python 3.11+, `uv`, `make`, and Node.js 20+ / `npx`
+Prerequisites: Python 3.11+, `uv`, `make`, and Node.js 22+ / `npx`
 (skill-discovery tests are skipped if `npx` is missing).
 
 ```bash
@@ -69,6 +70,13 @@ developing with `--plugin-dir` to avoid loading skills twice.
 | Skills or hooks under `plugins/` | Restart your `claude-asta` session              |
 
 ## Dev Loop
+
+For the OpenCode adapter, run `make build-opencode`, reference the adapter's
+absolute directory in your research project's `opencode.jsonc`, and reload
+OpenCode. Skills are manual-only until enabled with `/asta-skills`. Shared
+skill edits require rebuilding the adapter. `make test-opencode` covers the
+selection controls and the installed npm package; it is included in `make check`
+and `make ci`. See [the adapter guide](integrations/opencode/README.md).
 
 ```bash
 make check     # format-check + lint + unit tests — run before every commit
@@ -132,6 +140,7 @@ The version lives in three places:
 - `src/asta/__init__.py` — `__version__`
 - `pyproject.toml` — `version`
 - `.claude-plugin/marketplace.json` — `plugins[].version`
+- `integrations/opencode/package.json` and its npm lockfile
 
 `make set-version` keeps them in sync; CI on every PR enforces it.
 
