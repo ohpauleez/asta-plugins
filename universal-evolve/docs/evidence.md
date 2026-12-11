@@ -2,23 +2,27 @@
 
 ## Status
 
-**Phase 0 is implemented but not accepted.** Its acceptance still needs an independent review of the models (0.2),
-Docker and systemd-scope runs (0.5), and a hosted CI run; the table at the end lists every open obligation. The
-shared Headless library for Phases 1.2 and 2.3 exists and is tested, but nothing uses it yet. Nothing has been
-released:
+**Phases 0 and 1 are implemented but not accepted.** Phase 0's acceptance still needs an independent review of the
+models (0.2), Docker and systemd-scope runs (0.5), and a hosted CI run. Phase 1 (OpenEvolve export, bridge and
+import) passes its tests against OpenEvolve at the pinned commit, and its live smoke ran with OpenCode; the Claude
+smoke has not run, because Claude Code is not installed on the test host. The table at the end lists every open
+obligation. Nothing has been released:
 
 - no engine release, hosted repository or PyPI package;
 - no Asta passthrough or marketplace bundle;
-- no Headless acceptance run, benchmark or technique-adoption decision.
+- no benchmark or technique-adoption decision.
 
-No paid or subscription model calls were made during this work.
+**Live model calls:** only the Phase 1.5 smoke and comparison, through OpenCode on the operator's GitHub Copilot
+subscription (`github-copilot/gpt-6-luna`, plus one `claude-haiku-5.5` probe). They cost $0.29 in total as OpenCode
+reported it, against the operator's cap of $15. See [openevolve-comparison.md](openevolve-comparison.md).
 
 Decisions the operator made for this milestone:
 
 - the package lives in `asta-plugins/universal-evolve/` until its first release, then moves to its own repository
   (plan D1);
 - Phase 0 comes first;
-- the contained profile prefers bubblewrap, then Podman, then Docker.
+- the contained profile prefers bubblewrap, then Podman, then Docker;
+- Phase 1.5 runs with OpenCode only, at most 20 iterations, under a $15 cap; Claude is deferred.
 
 The package does not depend on Asta. [spec.md](spec.md) is the normative target, generated verbatim from sections
 4–10 of plan revision 4. Revision 4 amends the contract after the implementation review of 2026-12-11
@@ -89,20 +93,33 @@ fix has a regression test.
     Java).
   - `report` adds the best and worst instances of the best candidate, the best-so-far curve in commit order
     (`curve.json`), timing and environment provenance, and an optional plot.
-- **Proposer libraries (not yet commands).**
+- **Proposer libraries.**
   - A deterministic mock proposer, a driver for whole runs, and an S9 replay audit.
   - Headless support (plan §7.3): the capability matrix, the allowed combinations, preflight, the exact CLI and SDK
-    option mapping, billing, usage normalization and retries.
+    option mapping, billing, usage normalization and retries. Agents do not inherit the calling harness's session
+    variables, and OpenCode workspaces pin the `build` agent. The bridge uses it; the Phase 2 proposer does not
+    exist yet.
+- **OpenEvolve (plan §10.2–10.4), at the pinned commit `e833158b`.**
+  - `export --to openevolve`: seeds on their islands, an evaluator that runs the full plan through `eval-once`
+    (restoring protected regions, pinning the identity, with the launch environment frozen), a configuration whose
+    every key is checked against OpenEvolve's dataclasses, `run.sh` and a manifest. Unsupported tasks exit 3.
+  - `bridge openevolve`: answers every queued request through Headless, with preflight, retries, prompt-size and
+    cost limits, and records each attempt's usage and each request's result.
+  - `import --from openevolve`: a run record with lineage, outcomes, the engine's stored evaluations, functional
+    duplicates, one packet per iteration, usage joined by prompt, an ID map and a completeness check. Imported runs
+    finalize, verify and fork, but never resume.
+  - A `compat` CI job installs the pinned OpenEvolve and Headless 0.7.0 and runs these checks; it is required on
+    release tags.
 
 ## Evidence collected
 
 All of this was collected on 2026-12-11, on Linux with Python 3.12, bubblewrap 0.9.0, Podman 4.9.3 (through its
 user service), GCC 13.3, rustc 1.94.1, Go 1.26.8 and OpenJDK 25.
 
-**Tests.** 247 engine tests passed and 1 skipped (`symbolic-regression` contained: no SciPy in the system
-`python3`), on Python 3.12 with the default 10,000 differential histories (5 min 19 s, Podman tests included), and
-on Python 3.13 with 300 (3 min 31 s). Ruff lint and format checks, the spec snapshot check and the example-harness
-check passed. The suite covers:
+**Tests.** 270 engine tests passed and 1 skipped (`symbolic-regression` contained: no SciPy in the system
+`python3`), on Python 3.12 with the default 10,000 differential histories (5 min 48 s, Podman and OpenEvolve tests
+included), and on Python 3.13 with 300 (3 min 59 s). Ruff lint and format checks, the spec snapshot check and the
+example-harness check passed. The suite covers:
 
 - formats, golden examples for all 20 schema kinds, and mutated examples that must fail validation;
 - response properties, and descriptor-based reads under a simulated mid-read swap;
@@ -143,11 +160,41 @@ check passed. The suite covers:
 - **Mock runs.** The mock proposer drives every example task end to end with two seeds each, through asks, tells
   with and without waiting, `work`, a note and an injection. Every run ends `stopped` with no open packets or
   claims, and the replay audit finds no difference in state, archive or any packet's decision.
-- **Headless.** 32 tests run against `tests/fakes/headless`, which enforces Headless 0.7.0's own rules, and against
+- **Headless.** 33 tests run against `tests/fakes/headless`, which enforces Headless 0.7.0's own rules, and against
   the real `headless-cli` 0.7.0 Python SDK. They cover every allowed combination through `--print-command --json`,
   every refusal, the CLI and SDK mappings producing the same flags, preflight refusals (old version, protocol 2,
-  unavailable agent, old Claude Code, no Docker), usage normalization, retries, exit 78, and the outer kill of a
-  hung agent. No real agent ran and nothing was billed.
+  unavailable agent, old Claude Code, no Docker), usage normalization, retries, exit 78, the outer kill of a hung
+  agent, and the environment and workspace an agent gets. The live runs below used the real Headless 0.7.0.
+
+**OpenEvolve compatibility (the `compat` checks, plan §10.7):**
+
+- **Configuration.** The exporter's field table equals the pinned dataclasses' fields; generated configurations load
+  in OpenEvolve's own loader; seeds land in `island_initial_programs`, one island each.
+- **Eligibility and ranking (S8).** On a fixed set (a valid negative score, a worse valid score, invalid, screened
+  out, an evaluator error, a timeout and a candidate fault), OpenEvolve's `ProgramDatabase` picks the same best
+  program, island best and top programs as the native ranking, and ranks every non-ranked outcome below every
+  valid one.
+- **Evaluator parity.** For a seed, an improvement, an invalid result, a crash, a hang and an edit outside the
+  editable region, the exported evaluator gives the same outcome and fitness as `eval-once`, and OpenEvolve's
+  `is_failed_evaluation` agrees on failures. A changed evaluator is an `error`, never a score.
+- **Round trip.** A 10-iteration OpenEvolve run through the bridge, against the fake Headless at zero spend,
+  imports with every parent, file, fitness and score matching the trace, functional duplicates recovered, usage
+  joined to all its iterations, a complete history, and a run that refuses `ask` and `extend` but seals and
+  finalizes.
+- **Bridge liveness.** Oversized prompts, agents that answer nothing, failures, garbage requests and a spent cost
+  threshold all get empty answers, which OpenEvolve records as failed iterations rather than waiting. The bridge
+  answers a queue that appears late, and exits when its watched process exits or after it goes idle.
+- **History.** Without the failures file (when iterations failed) or without the trace, `history_complete` is
+  false, with the reason.
+
+**Live smoke (task 1.5, OpenCode).** Three runs on `circle-packing-26`, 20 iterations each, through the bridge with
+`github-copilot/gpt-6-luna`: every run completed, every request was answered, and usage was recorded with its basis
+(`native-reported`). After `finalize`, every final launch started after the run was sealed, and in the third run
+the exact rational verifier reproduced the development scores of the top 3. The first two runs exposed three
+defects, all fixed with regression tests: environment drift between OpenEvolve and `finalize`, the user's OpenCode
+`plan` agent leaking into unattended runs, and complete histories marked incomplete. A first comparison with the
+native loop is in [openevolve-comparison.md](openevolve-comparison.md); with one replicate it is an anecdote, not a
+benchmark.
 
 **Model and concurrency tests:**
 
@@ -227,6 +274,7 @@ python -m pytest                                  # 10,000 histories by default;
 ruff check . && ruff format --check .
 python scripts/snapshot-spec.py --check
 python scripts/sync-examples.py --check
+python -m pip install ../references/openevolve     # for tests/compat; CI installs the pinned commit from GitHub
 python scripts/check-model.py --download          # fetch and verify the pinned jar into $XDG_CACHE_HOME
 python scripts/check-model.py                     # Small.cfg
 python scripts/check-model.py --full --workers 4  # Protocol.cfg
@@ -254,9 +302,11 @@ binaries are unavailable, and a skipped test never counts as containment evidenc
 | Contained proposers (property S5) | The canaries and the adversarial suite test evaluators. Contained proposers are Phase 2; the descriptor-based response reader is their prerequisite, and is tested only by a simulated swap | Phase 2 |
 | Templates and example tasks (0.6) | `prompt-classification` waits for its dataset decision (plan §19). The `prompt` template has no live acceptance run. `symbolic-regression` has not run contained. The hidden-parameter hardening is best effort: code in the same sandbox can still read `problem.py`, and `evaluator-red-team` (Phase 4) probes what remains | 0.6 acceptance and 0.1.0 |
 | Full proposal records (0.8) | Physical in-session proposer attempts and raw responses are not captured. Such runs are marked `history_complete: false`, and unknown attempt counts and usage are `null` or `missing`, never zero or free | Phase 2 |
-| Headless in use | The library is not wired to the bridge (1.2) or the proposer (2.3), and no live Headless run has happened. Concurrency 2 is a starting point, not a tuned value, until a soak test passes | Phases 1–2 |
+| Claude smoke (1.5) | Claude Code is not installed on the test host, so the `headless claude` smoke (subscription billing, `--allow none`) has not run. The OpenCode smoke has | 1.5 acceptance |
+| Hosted `compat` job | The job is defined but has not run on GitHub; locally its checks pass against OpenEvolve installed from the pinned checkout | 1.4 acceptance and 0.1.0 |
+| Headless proposer | The library serves the bridge; the Phase 2 proposer and `run` do not exist. `scripts/native-headless-run.py` is an experiment harness, not that proposer. Concurrency 2 is a starting point, not a tuned value, until a soak test passes | Phase 2 |
 | Repository location (D1) | Move the package to its own repository before the Phase 2 passthrough; `snapshot-spec.py` then takes the plan's path as an argument | Phase 2 |
-| Compatibility and adoption | No exporter, importer, bridge, shim, benchmark result, multi-objective execution, Pareto front or adopted technique. A configuration key the engine recognizes is not a feature it supports | Phases 1–3 |
+| Compatibility and adoption | ShinkaEvolve export, import and shim; multi-objective export; benchmark results; Pareto front; adopted techniques. `--llm claude_code`, `copilot_cli`, `codex_app_server` and `openai` exports are generated and their keys checked, but none has run. A configuration key the engine recognizes is not a feature it supports | Phases 1–3 |
 | Asta integration and research workflows | The passthrough URL, tag and release, the bundle, the skills, the OpenCode adapter and the assistant routing are deliberately unchanged until their phases. No upstream skill was edited. The `--version` output is tested through asta's own parsing helpers, but the passthrough itself does not exist | Phases 2 and 4 |
 
 ## Trust and operating limits
@@ -272,6 +322,9 @@ binaries are unavailable, and a skipped test never counts as containment evidenc
   falling back to cooperative.
 - **The evaluation identity** does not cover installed libraries or `pass_env` values. `symbolic-regression`
   lists the NumPy and SciPy versions it was tested with, but does not enforce them.
+- **Runs in OpenEvolve** evaluate candidates through the export's `eval-once`, under the task's profile and the
+  environment frozen at export. OpenEvolve itself, and the agent the bridge starts, run as your user; OpenCode's
+  read-only mode still allows reads across the host.
 - **Timing tasks** depend on the host. In `kernel-speed`, the harness shares a process with the candidate, so its
   integrity is weaker than a split evaluator's.
 - **The store** is protected against unsafe candidates and responses, but not against the operator's own user

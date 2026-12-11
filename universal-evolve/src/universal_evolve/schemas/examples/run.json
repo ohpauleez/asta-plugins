@@ -29,8 +29,8 @@
     "observed_cost": 0,
     "reserved": 0
   },
-  "created": "2026-12-11T19:48:15.146Z",
-  "evaluation_identity": "31ed79c5ee2fa3a887c302190a1600c62ab005209004bfd4302c6548d6021850",
+  "created": "2026-12-11T22:19:56.957Z",
+  "evaluation_identity": "536796f72081b1c4816263a513c23d9d40c8ade03e116deca96c6873c554e45e",
   "final_exposed": [],
   "funnel": {
     "abandoned": 1,
@@ -65,7 +65,7 @@
   "history_incomplete_reasons": [
     "Phase-0 in-session physical proposer attempts/raw responses are not captured."
   ],
-  "id": "r-20261211-4bn2v3",
+  "id": "r-20261211-gwezbi",
   "import": null,
   "integrity": "split/cooperative",
   "limitations": [

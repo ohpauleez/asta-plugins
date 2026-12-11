@@ -181,13 +181,41 @@ def plan(proposer: dict, *, trust_local: bool = False) -> Invocation:
     )
 
 
+# Variables by which a harness marks its own session. An agent started from
+# inside one must not inherit them (Claude Code refuses to nest, for one).
+HARNESS_SESSION = (
+    "OPENCODE",
+    "OPENCODE_SESSION_ID",
+    "OPENCODE_TERMINAL",
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+)
+# OpenCode applies the user's default_agent (often "plan", which refuses to
+# write code) to `opencode run`. A project file in the workspace pins the agent;
+# Headless's permissions (OPENCODE_CONFIG_CONTENT) still take precedence.
+OPENCODE_WORKSPACE_CONFIG = {
+    "$schema": "https://opencode.ai/config.json",
+    "default_agent": "build",
+}
+
+
 def environment(invocation: Invocation, base: dict | None = None) -> dict:
     """The agent's environment. Billing goes through HEADLESS_BILLING (the SDK has no argument)."""
     env = dict(os.environ if base is None else base)
+    for name in HARNESS_SESSION:
+        env.pop(name, None)
     env.pop("HEADLESS_BILLING", None)
     if invocation.billing:
         env["HEADLESS_BILLING"] = invocation.billing
     return env
+
+
+def prepare_workspace(invocation: Invocation, workspace: Path):
+    """Pin what an agent would otherwise take from the user's own configuration."""
+    if invocation.agent == "opencode":
+        config = workspace / "opencode.json"
+        if not config.exists():
+            config.write_text(json.dumps(OPENCODE_WORKSPACE_CONFIG, indent=2) + "\n")
 
 
 def write_schema(directory: Path) -> Path:
@@ -404,6 +432,7 @@ def run_cli(
 ) -> Attempt:
     """One attempt through the CLI. The outer kill fires at timeout + ``KILL_MARGIN`` s."""
     prompt_file = prompt_file or workspace / "packet.md"
+    prepare_workspace(invocation, workspace)
     schema = write_schema(workspace) if invocation.output_schema else None
     start = time.monotonic()
     try:
@@ -469,6 +498,7 @@ async def run_sdk(
     )
 
     prompt = (workspace / "packet.md").read_text()
+    prepare_workspace(invocation, workspace)
     schema = write_schema(workspace) if invocation.output_schema else None
     kwargs = sdk_kwargs(invocation, workspace, prompt, schema_file=schema, base_env=env)
     start = time.monotonic()

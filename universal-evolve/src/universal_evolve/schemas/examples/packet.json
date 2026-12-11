@@ -1,6 +1,6 @@
 {
   "artifacts": [],
-  "created": "2026-12-11T19:48:15.326Z",
+  "created": "2026-12-11T22:19:57.095Z",
   "id": "p-000001",
   "inspirations": [],
   "instructions": {
@@ -8,7 +8,7 @@
     "text": "Make small, targeted improvements inside the parent's editable regions."
   },
   "island": 0,
-  "lease_expires": "2026-12-11T20:18:15.326Z",
+  "lease_expires": "2026-12-11T22:49:57.095Z",
   "limits": {
     "max_bytes": 262144,
     "max_summary_chars": 4000
@@ -24,7 +24,7 @@
   },
   "render": "workspace",
   "response_mode": "files",
-  "run_id": "r-20261211-4bn2v3",
+  "run_id": "r-20261211-gwezbi",
   "schema": "universal-evolve/packet/1",
   "self_check": false
 }

@@ -1,7 +1,11 @@
 {
   "filesystem_assumptions": "local POSIX; not NFS/SMB/9p",
-  "headless": null,
+  "headless": "/home/user/.npm-packages/bin/headless",
   "notice": "An executable path does not prove its runtime works; start performs a preflight.",
+  "openevolve": {
+    "pinned_commit": "e833158b1732a8cbad19eb1893212495ef9ff194",
+    "run": null
+  },
   "phase": 0,
   "platform": "Linux-6.8.0-138-generic-x86_64-with-glibc2.39",
   "preferred_runtime_order": [

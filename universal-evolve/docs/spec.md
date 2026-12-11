@@ -1,7 +1,7 @@
 # universal-evolve: normative specification
 
 Generated from revision 4 of the implementation plan, sections 4–10, verbatim.
-Source SHA-256: `1d358a2b2ba2e95af3c6f4f0730b45d30f9fb467a039b542d863521723fece44`.
+Source SHA-256: `7de9daa847fa5f51f14a9cf4678631a2bd6451fa3086c9be90d71b23de929513`.
 
 **This specification is the target contract, not a claim that every
 capability or evidence obligation has been implemented.** See
@@ -778,7 +778,8 @@ eval_identity = sha256(canonical JSON of {
     execute_inputs, the [evaluation] table (profile, runtime, cleanup, the frozen environment, pass_env names),
     objectives and combine (names, directions, bounds, weights, priorities, resolution),
     runtime fingerprint of each argv[0] (resolved where it runs: the run's PATH on the host, the sandbox PATH under
-      bubblewrap, and the pinned image for Podman or Docker; with the `--version` output for executables)
+      bubblewrap, and the pinned image for Podman or Docker; for executables, both the path found and its resolved
+      target, since a virtual environment's python3 links to the system interpreter, and the `--version` output)
   } ‖ sha256 of every file matched by `inputs`, in sorted order)
 ```
 
@@ -794,7 +795,8 @@ eval_identity = sha256(canonical JSON of {
   run, and so within one identity, by construction.
 - **Not part of the identity:** seeds, injected candidates and notes. They change what is proposed, not how it is
   scored. **Installed libraries are not covered either** (for example, an upgraded SciPy): pin them with a container
-  image, or list a lockfile in `inputs`.
+  image, or list a lockfile in `inputs`. Exports freeze the environment too (§10.2), so evaluations inside another
+  engine use the export's `PATH`, not that engine's.
 - **`final_identity`** is computed the same way from `[final]`, including `final.kind`, and is recorded per final
   attempt.
 
@@ -1091,6 +1093,12 @@ configured value above an agent's limit is rejected.
 | `billing` | `env={"HEADLESS_BILLING": …}` (`run()` has no billing argument in v0.7.0) | `--billing <policy>` |
 | `acp_agent`, `acp_command` | `acp_agent=`, `acp_command=` | `--acp-agent`, `--acp-command` |
 
+**Agent environment.** Agents never inherit the variables by which a calling harness marks its session
+(`OPENCODE`, `OPENCODE_SESSION_ID`, `OPENCODE_TERMINAL`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`). OpenCode applies the
+user's `default_agent` to `opencode run`; a user's `plan` agent refuses to write code, so each OpenCode workspace
+gets an `opencode.json` that pins the `build` agent. Headless's permissions (`OPENCODE_CONFIG_CONTENT`) still take
+precedence over it.
+
 **Billing**
 
 - Claude and Codex default to `subscription`, so paid fallback is never used unless the operator sets `auto` or
@@ -1331,8 +1339,13 @@ All OpenEvolve paths below are relative to [`references/openevolve/`](references
 **Generated files:**
 
 - `initial_program.<ext>`, and `seeds/<i>.<ext>` for extra seeds.
-- `evaluator.py`: `evaluate(program_path)` materializes the candidate, runs the **full §6 plan** (stages, repeats,
-  retries, sandbox) through `universal-evolve eval-once`, and maps the result:
+- `evaluator.py` (standard library only, since OpenEvolve may run in another environment): `evaluate(program_path)`
+  materializes the candidate, runs the **full §6 plan** (stages, repeats, retries, sandbox) through `universal-evolve
+  eval-once --restore-protected --expect-identity <identity>`, and maps the result. `--restore-protected` treats edits
+  outside the editable regions as `tell` does; `--expect-identity` makes a changed evaluator an `error`, never a
+  score. The launch environment (`PATH`, `HOME`, `LANG`) is frozen at export, as at `start`, and passed to
+  `eval-once`. The engine's evaluation of each candidate is kept in `evaluations/<candidate identity>.json`, for
+  `import`. The mapping:
   - **valid ranked:** `{"combined_score": fitness, **{"task_" + k: v for numeric visible metrics}}`;
   - **any other outcome:** `{"combined_score": 0.0, "error": "<outcome>:<reason>"}`. OpenEvolve's
     `is_failed_evaluation` ([`openevolve/utils/metrics_utils.py`](references/openevolve/openevolve/utils/metrics_utils.py))
@@ -1352,16 +1365,21 @@ All OpenEvolve paths below are relative to [`references/openevolve/`](references
   - `database.num_islands`, `database.island_initial_programs` (seeds), and `database.embedding_model: null`, so
     the embedding novelty check, whose rejections are logged nowhere, stays off;
   - `evaluator.timeout` ≥ the full plan's worst-case duration;
-  - `evaluator.parallel_evaluations`, `evaluator.cascade_evaluation: false` (the default is `true`);
+  - `evaluator.parallel_evaluations`, `evaluator.cascade_evaluation: false` (the default is `true`), and
+    `evaluator.max_retries: 0`, because the engine retries evaluator failures itself;
+  - `enforce_evolve_blocks: true` for evolve-block candidates;
   - `prompt.system_message` (from the description and the objective);
   - `evolution_trace: {enabled: true, format: jsonl, include_code: true, include_failures: true, output_path:
     <out>/evolution_trace.jsonl}`;
   - `llm.*` according to `--llm`.
 
-  OpenEvolve's loader (`dacite.from_dict` without `strict`) **drops unknown keys silently**, so the exporter
-  validates the generated file itself against the pinned dataclasses (§10.7).
-- `run.sh`: starts the bridge if needed, runs OpenEvolve, then `import`.
-- `export.json`: capabilities, the fidelity notes from §10.1, and the source spec hash.
+  `config.yaml` is written as JSON, which YAML reads as is. OpenEvolve's loader (`dacite.from_dict` without `strict`)
+  **drops unknown keys silently**, so the exporter validates the generated file itself against the pinned
+  dataclasses (§10.7).
+- `run.sh`: runs the bridge's preflight and starts the bridge if needed, runs OpenEvolve, then `import`. It imports
+  even when OpenEvolve exits 1 because no iteration produced a program, and then exits 1 too.
+- `export.json`: capabilities, the fidelity notes from §10.1, the source spec hash, the evaluation identity, and the
+  proposer and budget settings the bridge uses.
 
 **`--llm` choices:**
 
@@ -1386,24 +1404,43 @@ All OpenEvolve paths below are relative to [`references/openevolve/`](references
   such an answer as a failed iteration rather than waiting.
 - Answers come from Headless, in **message mode with inline rendering** under the §7.3 rules: capability preflight,
   `max_prompt_bytes`, and a billing policy.
-- Each request runs in a fresh empty workspace outside the project tree.
-- Each request is an `auxiliary` attempt with its usage, written to `bridge-usage.jsonl`.
-- `run.sh` starts the bridge **before** OpenEvolve. The bridge exits when OpenEvolve's PID exits or after `--idle`.
+- Each request runs in a fresh empty workspace outside the project tree. The agent gets the request's
+  `display_prompt`, after one line saying that everything it needs is in the message.
+- Each attempt is an `auxiliary` attempt with its usage and the request's prompt hash, written to
+  `bridge-usage.jsonl`. Each request's result (answered, or an empty answer with its reason) is an event in
+  `bridge-events.jsonl`, and the preflight record is `bridge.json`.
+- **Spending:** the bridge stops spending at the export's `cost_usd` (or `--cost-usd`), counting the `cost_bases`;
+  with a threshold set, unknown usage stops it too, as `budget.unknown_cost = "stop"` does natively. After that,
+  every request gets an empty answer.
+- `run.sh` runs `bridge --check` (the preflight alone, exit 7 on failure), then starts the bridge **before**
+  OpenEvolve. The bridge exits when OpenEvolve's PID exits or after `--idle`.
 
 ### 10.4 `import --from openevolve`
 
 - **Source:** `evolution_trace.jsonl` and its failures file, named from the trace's stem
   (`evolution_trace_failures.jsonl`; [`openevolve/evolution_trace.py`](references/openevolve/openevolve/evolution_trace.py)).
   The failures file holds only iterations that produced no child; evaluated children that failed are in the main
-  trace. With both present, and the embedding novelty check off, `history_complete = true`. Otherwise the latest
-  checkpoint's `programs/*.json`, with `history_complete = false`.
+  trace. OpenEvolve writes each file only once it has a row, so either file shows that tracing was on.
+  `history_complete = true` when every iteration up to the last checkpoint is in one file or the other, the
+  bridge's records are present, and the embedding novelty check was off. Without a trace, the latest checkpoint's
+  `programs/*.json` are read, with `history_complete = false`.
 - **Writes:**
   - candidate rows with `parents`, metrics, and the score mapped back from `combined_score` (direction-aware); for
-    multi-objective tasks, the objectives from the `task_<name>` metrics, and the front recomputed from them;
+    multi-objective tasks, the objectives from the `task_<name>` metrics, and the front recomputed from them. Valid
+    children have outcome `ranked`: OpenEvolve's own admissions and islands are not reconstructed. An identical
+    later child is a `duplicate`;
+  - seeds OpenEvolve never chose as a parent, which the trace omits, from the export;
+  - metrics, instances, feedback and the behaviour fingerprint (hence functional duplicates) from the engine's
+    stored evaluation; any disagreement with `combined_score` is listed in `import.json` as an evaluation mismatch;
   - outcomes from the `error` flags;
+  - one packet per iteration (operator `openevolve:<mode>`); an iteration without a child is `parse_failed`, or
+    `error` when the LLM call itself failed;
   - an ID map (`import.json`) and any unresolved parents;
-  - attempts from the bridge usage.
-- **Record level:** `finalizable` if `[final]` exists, otherwise `inspectable`.
+  - attempts and usage from the bridge, joined to iterations by prompt hash; identical prompts are paired in order
+    of creation.
+- **Record level:** `finalizable` if `[final]` exists, otherwise `inspectable`. The run is `stopped` with reason
+  `imported`; `ask`, `inject` and `extend` refuse with exit 10. If the task's evaluator changed since the export,
+  `finalize` and `verify` refuse with exit 6.
 
 ### 10.5 `export --to shinkaevolve` and the Headless shim
 

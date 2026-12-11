@@ -34,6 +34,15 @@ user to pursue open questions in a long-range research plan.
 ### asta-dev
 Skills for developers wishing to contribute to the `asta-tools` or `asta-flows` plugins 
 
+### universal-evolve (in development)
+
+[universal-evolve](universal-evolve/README.md) is an independent evolutionary search engine for programs,
+algorithms and prompts, in the style of AlphaEvolve. Proposers suggest changes, and only the engine's own
+evaluator runs can score them. It is being developed in this repository. Phase 0 (the evaluator, run state,
+records, templates and example tasks) and Phase 1 (export to, and import from, OpenEvolve) are implemented but not
+yet accepted. It is not yet a marketplace bundle or an `asta evolve` command. Its status and remaining release gates are in
+[universal-evolve/docs/evidence.md](universal-evolve/docs/evidence.md).
+
 ## Installation
 
 ```commandline

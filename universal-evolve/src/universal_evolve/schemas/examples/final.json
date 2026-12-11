@@ -6,7 +6,7 @@
           "dev_fitness": 2.1666666406666666,
           "final": {
             "eval_launches": 1,
-            "eval_seconds": 0.12836246797814965,
+            "eval_seconds": 0.11592601193115115,
             "feedback": "Exactly feasible on the 1e-12 grid.",
             "fingerprint": null,
             "fitness": 2.166666640658,
@@ -39,12 +39,12 @@
         }
       ],
       "dataset_version": "exact-rational-1e-12-v1",
-      "final_identity": "6100e6ca3cf6e3ea950635a518ea9275d4f1dd9488d61db8d6622792754f9f22",
-      "finished": "2026-12-11T19:48:16.099Z",
+      "final_identity": "1e1110f94cbe19ec2982b9f320fb917ddf3e06e06bd06fdad76872f88e4394d3",
+      "finished": "2026-12-11T22:19:57.775Z",
       "id": "f-000001",
       "kind": "verify",
       "launches_used": 1,
-      "started": "2026-12-11T19:48:15.956Z",
+      "started": "2026-12-11T22:19:57.645Z",
       "status": "completed"
     },
     {
@@ -53,7 +53,7 @@
           "dev_fitness": 2.1666666406666666,
           "final": {
             "eval_launches": 1,
-            "eval_seconds": 0.12225900986231863,
+            "eval_seconds": 0.13150541810318828,
             "feedback": "Exactly feasible on the 1e-12 grid.",
             "fingerprint": null,
             "fitness": 2.166666640658,
@@ -86,15 +86,15 @@
         }
       ],
       "dataset_version": "exact-rational-1e-12-v1",
-      "final_identity": "6100e6ca3cf6e3ea950635a518ea9275d4f1dd9488d61db8d6622792754f9f22",
-      "finished": "2026-12-11T19:48:16.251Z",
+      "final_identity": "1e1110f94cbe19ec2982b9f320fb917ddf3e06e06bd06fdad76872f88e4394d3",
+      "finished": "2026-12-11T22:19:57.928Z",
       "id": "f-000002",
       "kind": "verify",
       "launches_used": 1,
-      "started": "2026-12-11T19:48:16.112Z",
+      "started": "2026-12-11T22:19:57.785Z",
       "status": "completed"
     }
   ],
   "schema": "universal-evolve/final/1",
-  "sealed_at": "2026-12-11T19:48:16.112Z"
+  "sealed_at": "2026-12-11T22:19:57.785Z"
 }

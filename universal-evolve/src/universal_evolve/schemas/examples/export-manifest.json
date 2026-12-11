@@ -1,14 +1,77 @@
 {
-  "capabilities": {
-    "multi_objective": false,
-    "notes": true,
-    "products": false
+  "budget": {
+    "attempts_per_packet": 2,
+    "cost_bases": [
+      "native-reported"
+    ],
+    "cost_usd": 0,
+    "proposals": 100,
+    "unknown_cost": "stop"
   },
+  "candidate_path": "pack.py",
+  "capabilities": {
+    "budget": "max_iterations = proposals; no evaluation budget",
+    "eligibility": "error-flagged failures rank below every valid program",
+    "fingerprints_and_products": "not exported",
+    "held_out_final": "never exported; import, then finalize",
+    "history": "complete with the evolution trace and its failures file",
+    "injections_and_notes": "not exported",
+    "instances": "task_instance_<id> metrics when there are at most 16",
+    "multi_objective": "not supported until Phase 3",
+    "private_metrics": "not exported",
+    "resumable_after_import": false,
+    "seeds": "database.island_initial_programs",
+    "stages_repeats_retries_split_profiles": "preserved inside the exported evaluator",
+    "verify_final": "never exported; import, then verify"
+  },
+  "created": "2026-12-11T22:19:57.941Z",
   "engine": "openevolve",
-  "engine_version": "0.2.18",
+  "engine_commit": "e833158b1732a8cbad19eb1893212495ef9ff194",
+  "engine_version": "0.4.1",
+  "evaluation_identity": "536796f72081b1c4816263a513c23d9d40c8ade03e116deca96c6873c554e45e",
   "fidelity": [
-    "stages are exported as cascade thresholds",
-    "notes are inlined into the system message"
+    "OpenEvolve chooses parents, inspirations and prompts; the engine only evaluates.",
+    "max_iterations equals the proposal budget; OpenEvolve has no evaluation budget.",
+    "Private metrics, fingerprints, products, injections and notes are not exported.",
+    "The held-out evaluator is never exported: import the run, then finalize it.",
+    "Edits outside the editable regions are restored (or rejected) by the evaluator, as for proposals.",
+    "The embedding novelty check is off, so every generated child is evaluated and traced."
   ],
-  "schema": "universal-evolve/export-manifest/1"
+  "files": {
+    "config.yaml": "557089c75b553ab03c6f8cffdee40b6a5490b56163b171de2879664bca300fd0",
+    "evaluator.py": "18b654a538426bed0e576bb143c6333c8394a46324309d732c1e7a5d37cfa63d",
+    "initial_program.py": "026b94b462659495d8ba3c6e44ce30d84ad13a98942efb521b1a45443f08aa55",
+    "run.sh": "37d9e04511784a5c7f613ca15592577b1514aab6c7083f4b01a8e4f2322620c1"
+  },
+  "llm": "headless",
+  "objective": "maximize",
+  "overrides": [
+    "evaluation.environment={PATH = \"/home/user/.local/bin:/home/user/.local/bin:/home/user/.opam/default/bin:/home/user/bin:/home/user/code/bin:/home/user/.local/bin:/home/user/bin/go/bin:/home/user/.cargo/bin:/home/user/.elan/bin:/home/user/.wasmtime/bin:/home/user/.npm-packages/bin:/home/user/.cabal/bin:/home/user/.smackage/bin:/snap/bin:/home/user/.opam/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/X11R6/bin\", HOME = \"/home/user\", LANG = \"C.UTF-8\"}"
+  ],
+  "proposer": {
+    "acp_agent": null,
+    "acp_command": null,
+    "agent": "opencode",
+    "billing": "subscription",
+    "concurrency": 2,
+    "effort": "",
+    "max_prompt_bytes": 120000,
+    "model": "",
+    "profile": "cooperative",
+    "timeout": "15m"
+  },
+  "schema": "universal-evolve/export-manifest/1",
+  "seeds": [
+    {
+      "file": "initial_program.py",
+      "identity": "2369fe479ba7f1d8db0360431bf8fa59edfb6eee053d69ac16efcfe7bd173916",
+      "index": 0
+    }
+  ],
+  "spec_sha256": "0f5f4fef5bbd3bcba41e6c67e778f73659c807bc42eef281e89c66ff85124d2d",
+  "suffix": ".py",
+  "task_dir": "/home/user/evolve/circle-packing-26",
+  "task_name": "circle-packing-26",
+  "universal_evolve_version": "0.1.0.dev0",
+  "wrapped_markers": null
 }

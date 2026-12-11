@@ -145,7 +145,15 @@ def fingerprint(config: dict, spec: dict, key: str, cache=None) -> dict:
             cache.cache_put(
                 "runtime", resolved, {"stat": current, "version": version, "exit": code}
             )
-    return {"path": real, "version": version, "exit": code, "runtime": kind or "host"}
+    # The path as found matters too: a virtual environment's python3 is a link to
+    # the system interpreter, but imports other libraries.
+    return {
+        "found": resolved,
+        "path": real,
+        "version": version,
+        "exit": code,
+        "runtime": kind or "host",
+    }
 
 
 def evaluation_identity(config: dict, root: Path, *, final=False, cache=None):

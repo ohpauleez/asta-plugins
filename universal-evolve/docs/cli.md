@@ -27,7 +27,7 @@ differences are at the end.
 | `schema KIND [--example]` | Print a self-contained JSON Schema, or with `--example` a valid example document. `KIND` is one of: `task`, `run-config`, `proposer-config`, `export-options`, `result`, `response`, `usage`, `packet`, `candidate`, `packet-row`, `event`, `product`, `note`, `run`, `best`, `final`, `validation`, `export-manifest`, `import-manifest`, `doctor` |
 | `init DIR [--template T] [--language L]` | Write a synthetic scaffold with a seed and a negative control. `T` is `python-function` (default), `external` (`L` is `c`, the default, `rust`, `go` or `java`), `prompt` or `model-discovery` |
 | `validate TASK [--negative DIR]… [--trap LABEL=DIR]… [--repeats N] [--max-launches N] [--profile P] [--adversarial]` | Evaluate the seeds, controls and traps without a run, and check the `[final]` configuration without running it. `--adversarial` adds six canned attacks, through a hook for the candidate's language (Python, C, Rust, Go or Java; prompt tasks have no code to attack, and other tasks report `unsupported_task`). Writes `TASK/validation.json` and exits 3 on failure |
-| `eval-once TASK CANDIDATE_DIR --out DIR` | Run the full development plan for one candidate (`DIR` must be empty) |
+| `eval-once TASK CANDIDATE_DIR --out DIR [--set KEY=VALUE]… [--restore-protected] [--expect-identity HASH]` | Run the full development plan for one candidate (`DIR` must be empty). `--restore-protected` restores (or rejects, as `out_of_region`) edits outside the editable regions, as `tell` does. `--expect-identity` exits 6 if the evaluation identity is any other. The output includes the evaluated `candidate_identity` |
 
 ### Runs
 
@@ -55,6 +55,14 @@ differences are at the end.
 | `products RUN [--key PREFIX] [--format jsonl\|csv]` | The product catalogue |
 | `report RUN [--plot]` | Write `report.md` (best and worst instances of the best candidate, the best-so-far curve in commit order, timing and environment), `curve.json`, `index.md` and `manifest.json`. `--plot` also draws `best-so-far.png`; it needs matplotlib (`pip install 'universal-evolve[plot]'`) and exits 2 without it |
 | `record sync RUN [--rebuild]` | Catch the projections up. `--rebuild` rewrites them from the event log, one row per key, and records a `projection_rebuilt` event |
+
+### Other engines
+
+| Command | Purpose |
+|---|---|
+| `export TASK --to openevolve --out DIR [--llm L] [--agent A] [--model M] [--effort E] [--billing B] [--profile P] [--rng-seed N] [--set KEY=VALUE]…` | Write a directory OpenEvolve (pinned commit `e833158b`) runs as is: seeds, an evaluator that calls `eval-once`, `config.yaml`, `run.sh` and `export.json`. `L` is `headless` (the default: OpenEvolve's manual mode, answered by the bridge), `claude_code`, `copilot_cli`, `codex_app_server` or `openai`. Exits 3 for tasks it cannot export (`kind = "files"`, multi-objective), and 7 for a Headless combination §7.3 forbids |
+| `bridge openevolve OUTPUT [--export DIR] [--agent …] [--model …] [--effort …] [--profile …] [--billing …] [--timeout D] [--concurrency N] [--attempts N] [--max-prompt-bytes N] [--cost-usd X] [--cost-bases LIST] [--pid PID] [--idle D] [--work-root DIR] [--headless BIN] [--trust-local] [--check]` | Answer OpenEvolve's manual-mode queue in `OUTPUT` through Headless. Settings default to the export's. `--check` runs only the preflight (exit 7 on failure). Writes `bridge.json`, `bridge-usage.jsonl` and `bridge-events.jsonl` into `OUTPUT` |
+| `import --from openevolve DIR --run RUN [--task TASK]` | Turn an OpenEvolve run of an export (`DIR` is the export or its `openevolve_output`) into a run record that can be inspected, finalized or verified, and forked, but not resumed. Writes `RUN/import.json`. Exits 3 if `DIR` is not an export |
 
 ### Finalization
 
@@ -87,7 +95,7 @@ differences are at the end.
 **Not implemented yet:**
 
 - `run` and `self-check`;
-- `export`, `import`, `bridge` and `shim`;
+- `export --to shinkaevolve`, `import --from shinkaevolve` and `shim`;
 - the `--front` flags of `best`, `finalize` and `verify`;
 - `init --objectives`.
 

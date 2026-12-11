@@ -215,6 +215,110 @@ def _seeds_finished(state):
     maintenance(state)
 
 
+def _create_run(
+    task,
+    config,
+    destination,
+    seeds,
+    *,
+    frozen,
+    work,
+    rng_seed,
+    allow_project_work_root=False,
+    final_exposed=(),
+    eval_identity,
+    identity_cache=None,
+    status="created",
+):
+    """Create the run directory, its frozen task snapshot, the store and the run document."""
+    if destination is None:
+        destination = Path(".asta/evolve") / (
+            timestamp()[:10] + "-" + config["task"]["name"]
+        )
+    destination = destination.resolve()
+    ensure_directory(destination.parent)
+    try:
+        # Atomic: of two concurrent starts on one path, exactly one proceeds.
+        os.mkdir(destination)
+    except FileExistsError as exc:
+        raise EvolveError("run_path_exists") from exc
+    fsync_dir(destination.parent)
+    frozen_config = clone(config)
+    frozen_config["candidate"]["root"] = "seeds/0"
+    frozen_config["candidate"]["seeds"] = [f"seeds/{i}" for i in range(1, len(seeds))]
+    frozen["evolve.toml"] = toml_dump(frozen_config).encode()
+    for index, files in enumerate(seeds):
+        for path, content in files.items():
+            frozen[f"seeds/{index}/{path}"] = content
+    publish_files(destination / "task", frozen)
+    run_config = {
+        **clone(config),
+        "schema": "universal-evolve/run-config/1",
+        "engine": {
+            "task_dir": str(task),
+            "work_root": str(work),
+            "rng_seed": rng_seed,
+            "allow_project_work_root": allow_project_work_root,
+        },
+    }
+    atomic_write(destination / "run.toml", toml_dump(run_config))
+    store = Store(destination, create=True)
+    for (kind, key), value in (identity_cache.values if identity_cache else {}).items():
+        store.cache_put(kind, key, value)
+    limitations = []
+    profile = config["evaluation"]["profile"]
+    if profile == "cooperative":
+        limitations += [
+            "No confidentiality or host isolation; same-user candidates can forge results or read hidden data."
+        ]
+        if config["evaluation"]["cleanup"] == "process-group":
+            limitations += ["Detached descendants can escape process-group cleanup."]
+    elif (
+        configuration.runtime(config) == "bwrap"
+        and config["evaluation"]["cleanup"] != "systemd-scope"
+    ):
+        limitations += [
+            "Bubblewrap aggregate memory/process limits are unenforced without a systemd scope."
+        ]
+    limitations += [
+        "The evaluation identity does not cover installed libraries; pin them with an image or a lockfile in inputs.",
+        "Phase-0 development build; see docs/evidence.md for incomplete release gates.",
+    ]
+    try:
+        with store.tx("run_started", {"version": __version__}) as state:
+            state["run"] = {
+                "id": run_id(),
+                "config": run_config,
+                "status": status,
+                "started": timestamp(),
+                "started_epoch": now(),
+                "rng_seed": rng_seed,
+                "work_root": str(work),
+                "task_dir": str(task),
+                "evaluation_identity": eval_identity,
+                "issued": 0,
+                "launched": 0,
+                "final_launched": 0,
+                "observed_cost": 0,
+                "stagnation": 0,
+                "islands": {str(i): [] for i in range(config["search"]["islands"])},
+                "admissions": 0,
+                "best": None,
+                "sequences": {},
+                "expected_seeds": len(seeds),
+                "integrity": ("split" if "execute" in config["evaluate"] else "single")
+                + "/"
+                + profile,
+                "profiles": {"evaluation": profile, "proposer": "cooperative"},
+                "limitations": limitations,
+                "final_exposed": list(final_exposed),
+            }
+    except BaseException:
+        store.close()
+        raise
+    return store
+
+
 def start(
     task: Path,
     destination: Path | None = None,
@@ -309,88 +413,20 @@ def start(
         frozen[path] = read_regular(task, path, 16 * 1024**2)
     for content in frozen.values():
         text(content)
-    if destination is None:
-        destination = Path(".asta/evolve") / (
-            timestamp()[:10] + "-" + config["task"]["name"]
-        )
-    destination = destination.resolve()
-    ensure_directory(destination.parent)
+    store = _create_run(
+        task,
+        config,
+        destination,
+        seeds,
+        frozen=frozen,
+        work=work,
+        rng_seed=rng_seed,
+        allow_project_work_root=allow_project_work_root,
+        final_exposed=final_exposed,
+        eval_identity=eval_identity,
+        identity_cache=identity_cache,
+    )
     try:
-        # Atomic: of two concurrent starts on one path, exactly one proceeds.
-        os.mkdir(destination)
-    except FileExistsError as exc:
-        raise EvolveError("run_path_exists") from exc
-    fsync_dir(destination.parent)
-    frozen_config = clone(config)
-    frozen_config["candidate"]["root"] = "seeds/0"
-    frozen_config["candidate"]["seeds"] = [f"seeds/{i}" for i in range(1, len(seeds))]
-    frozen["evolve.toml"] = toml_dump(frozen_config).encode()
-    for index, files in enumerate(seeds):
-        for path, content in files.items():
-            frozen[f"seeds/{index}/{path}"] = content
-    publish_files(destination / "task", frozen)
-    run_config = {
-        **clone(config),
-        "schema": "universal-evolve/run-config/1",
-        "engine": {
-            "task_dir": str(task),
-            "work_root": str(work),
-            "rng_seed": rng_seed,
-            "allow_project_work_root": allow_project_work_root,
-        },
-    }
-    atomic_write(destination / "run.toml", toml_dump(run_config))
-    store = Store(destination, create=True)
-    for (kind, key), value in identity_cache.values.items():
-        store.cache_put(kind, key, value)
-    limitations = []
-    profile = config["evaluation"]["profile"]
-    if profile == "cooperative":
-        limitations += [
-            "No confidentiality or host isolation; same-user candidates can forge results or read hidden data."
-        ]
-        if config["evaluation"]["cleanup"] == "process-group":
-            limitations += ["Detached descendants can escape process-group cleanup."]
-    elif (
-        configuration.runtime(config) == "bwrap"
-        and config["evaluation"]["cleanup"] != "systemd-scope"
-    ):
-        limitations += [
-            "Bubblewrap aggregate memory/process limits are unenforced without a systemd scope."
-        ]
-    limitations += [
-        "The evaluation identity does not cover installed libraries; pin them with an image or a lockfile in inputs.",
-        "Phase-0 development build; see docs/evidence.md for incomplete release gates.",
-    ]
-    try:
-        with store.tx("run_started", {"version": __version__}) as state:
-            state["run"] = {
-                "id": run_id(),
-                "config": run_config,
-                "status": "created",
-                "started": timestamp(),
-                "started_epoch": now(),
-                "rng_seed": rng_seed,
-                "work_root": str(work),
-                "task_dir": str(task),
-                "evaluation_identity": eval_identity,
-                "issued": 0,
-                "launched": 0,
-                "final_launched": 0,
-                "observed_cost": 0,
-                "stagnation": 0,
-                "islands": {str(i): [] for i in range(config["search"]["islands"])},
-                "admissions": 0,
-                "best": None,
-                "sequences": {},
-                "expected_seeds": len(seeds),
-                "integrity": ("split" if "execute" in config["evaluate"] else "single")
-                + "/"
-                + profile,
-                "profiles": {"evaluation": profile, "proposer": "cooperative"},
-                "limitations": limitations,
-                "final_exposed": list(final_exposed),
-            }
         for index, files in enumerate(seeds):
             cid = _create_seed(store, index, files)
             if cid in store.read()["claims"]:
@@ -398,7 +434,7 @@ def start(
         with store.tx("seed_evaluated") as state:
             _seeds_finished(state)
         sync(store)
-        return {"run": str(destination), **status(store)}
+        return {"run": str(store.path), **status(store)}
     finally:
         store.close()
 

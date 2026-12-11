@@ -557,8 +557,191 @@ def record_sync(run, rebuild):
 @click.argument("task", type=click.Path(path_type=Path, exists=True))
 @click.argument("candidate", type=click.Path(path_type=Path, exists=True))
 @click.option("--out", type=click.Path(path_type=Path), required=True)
-def eval_once(task, candidate, out):
-    emit(validation.eval_once(task, candidate, out))
+@click.option("--set", "overrides", multiple=True)
+@click.option(
+    "--restore-protected",
+    is_flag=True,
+    help="Restore (or reject) edits outside the editable regions, as tell does.",
+)
+@click.option("--expect-identity", help="Refuse with exit 6 under any other identity.")
+def eval_once(task, candidate, out, overrides, restore_protected, expect_identity):
+    """Run the full development plan for one candidate, without a run."""
+    emit(
+        validation.eval_once(
+            task,
+            candidate,
+            out,
+            overrides=overrides,
+            protect=restore_protected,
+            expect_identity=expect_identity,
+        )
+    )
+
+
+@cli.command("export")
+@click.argument("task", type=click.Path(path_type=Path, exists=True))
+@click.option("--to", "engine_name", type=click.Choice(["openevolve"]), required=True)
+@click.option("--out", type=click.Path(path_type=Path), required=True)
+@click.option(
+    "--llm",
+    type=click.Choice(
+        ["headless", "claude_code", "copilot_cli", "codex_app_server", "openai"]
+    ),
+    default="headless",
+    show_default=True,
+)
+@click.option("--agent", default="opencode", show_default=True, help="Headless agent")
+@click.option("--model", default="")
+@click.option("--effort", default="")
+@click.option(
+    "--billing",
+    type=click.Choice(["subscription", "api", "auto"]),
+    default="subscription",
+)
+@click.option("--profile", type=click.Choice(["cooperative", "contained"]))
+@click.option("--rng-seed", type=click.IntRange(0, 2**31 - 1), default=0)
+@click.option("--set", "overrides", multiple=True)
+def export_command(
+    task,
+    engine_name,
+    out,
+    llm,
+    agent,
+    model,
+    effort,
+    billing,
+    profile,
+    rng_seed,
+    overrides,
+):
+    """Write a directory another engine can run (plan §10.2). Exit 3 if unsupported."""
+    from .compat import openevolve
+
+    emit(
+        openevolve.export(
+            task,
+            out,
+            llm=llm,
+            agent=agent,
+            model=model,
+            effort=effort,
+            billing=billing,
+            profile=profile,
+            overrides=overrides,
+            rng_seed=rng_seed,
+        )
+    )
+
+
+@cli.command("import")
+@click.option("--from", "engine_name", type=click.Choice(["openevolve"]), required=True)
+@click.argument("directory", type=click.Path(path_type=Path, exists=True))
+@click.option("--run", "destination", type=click.Path(path_type=Path), required=True)
+@click.option("--task", type=click.Path(path_type=Path, exists=True))
+def import_command(engine_name, directory, destination, task):
+    """Turn an exported engine's output into a run record (plan §10.4)."""
+    from .compat import openevolve
+
+    result = openevolve.import_run(directory, destination, task=task)
+    emit(
+        {
+            key: result[key]
+            for key in (
+                "run",
+                "status",
+                "record_level",
+                "history_complete",
+                "history_incomplete_reasons",
+                "iterations",
+                "unresolved_parents",
+                "evaluation_mismatches",
+                "best",
+            )
+            if key in result
+        }
+    )
+
+
+@cli.group(cls=Group)
+def bridge():
+    """Answer another engine's LLM requests through Headless."""
+
+
+@bridge.command("openevolve")
+@click.argument("output", type=click.Path(path_type=Path))
+@click.option("--export", "export_dir", type=click.Path(path_type=Path, exists=True))
+@click.option("--agent")
+@click.option("--model")
+@click.option("--effort")
+@click.option("--profile", type=click.Choice(["cooperative", "contained"]))
+@click.option("--billing", type=click.Choice(["subscription", "api", "auto"]))
+@click.option("--timeout", help="Per attempt, as a duration (default 15m)")
+@click.option("--concurrency", type=click.IntRange(1))
+@click.option("--attempts", type=click.IntRange(1), help="Attempts per request")
+@click.option("--max-prompt-bytes", type=click.IntRange(0))
+@click.option(
+    "--cost-usd",
+    type=click.FloatRange(min=0),
+    help="Stop spending at this observed cost",
+)
+@click.option(
+    "--cost-bases", help="Comma-separated bases that count towards --cost-usd"
+)
+@click.option("--pid", type=int, help="Exit when this process exits")
+@click.option("--idle", default="30m", show_default=True)
+@click.option("--work-root", type=click.Path(path_type=Path))
+@click.option("--headless", "binary", default="headless", show_default=True)
+@click.option("--trust-local", is_flag=True)
+@click.option("--check", "check_only", is_flag=True, help="Run the preflight and exit")
+def bridge_openevolve_command(
+    output,
+    export_dir,
+    agent,
+    model,
+    effort,
+    profile,
+    billing,
+    timeout,
+    concurrency,
+    attempts,
+    max_prompt_bytes,
+    cost_usd,
+    cost_bases,
+    pid,
+    idle,
+    work_root,
+    binary,
+    trust_local,
+    check_only,
+):
+    """Answer OpenEvolve's manual-mode queue in OUTPUT through Headless (plan §10.3)."""
+    from .compat.bridge import bridge_openevolve
+
+    emit(
+        bridge_openevolve(
+            output,
+            export_dir=export_dir,
+            check_only=check_only,
+            overrides={
+                "agent": agent,
+                "model": model,
+                "effort": effort,
+                "profile": profile,
+                "billing": billing,
+                "timeout": timeout,
+                "concurrency": concurrency,
+                "attempts_per_packet": attempts,
+                "max_prompt_bytes": max_prompt_bytes,
+                "cost_usd": cost_usd,
+                "cost_bases": cost_bases.split(",") if cost_bases else None,
+            },
+            work_root=work_root,
+            binary=binary,
+            pid=pid,
+            idle=idle,
+            trust_local=trust_local,
+        )
+    )
 
 
 @cli.command()
@@ -576,6 +759,10 @@ def doctor():
             },
             "preferred_runtime_order": ["bwrap", "podman", "docker"],
             "headless": shutil.which("headless"),
+            "openevolve": {
+                "run": shutil.which("openevolve-run"),
+                "pinned_commit": "e833158b1732a8cbad19eb1893212495ef9ff194",
+            },
             "phase": 0,
             "filesystem_assumptions": "local POSIX; not NFS/SMB/9p",
             "notice": "An executable path does not prove its runtime works; start performs a preflight.",
