@@ -1,0 +1,9 @@
+{
+  "agent": "claude",
+  "billing": "subscription",
+  "effort": "high",
+  "llm": "headless",
+  "out": "/home/user/exports/circle-packing-26",
+  "schema": "universal-evolve/export-options/1",
+  "to": "openevolve"
+}

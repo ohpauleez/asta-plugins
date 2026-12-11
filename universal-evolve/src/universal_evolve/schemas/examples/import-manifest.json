@@ -1,0 +1,10 @@
+{
+  "engine": "openevolve",
+  "engine_version": "0.2.18",
+  "history_complete": true,
+  "id_map": {
+    "5f0c2c1e-7d2b-4c34-9a55-0a9b1c3e8f10": "c-000002"
+  },
+  "schema": "universal-evolve/import-manifest/1",
+  "unresolved_parents": []
+}

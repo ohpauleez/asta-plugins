@@ -1,0 +1,21 @@
+{
+  "filesystem_assumptions": "local POSIX; not NFS/SMB/9p",
+  "headless": null,
+  "notice": "An executable path does not prove its runtime works; start performs a preflight.",
+  "phase": 0,
+  "platform": "Linux-6.8.0-138-generic-x86_64-with-glibc2.39",
+  "preferred_runtime_order": [
+    "bwrap",
+    "podman",
+    "docker"
+  ],
+  "python": "3.12.3",
+  "runtimes": {
+    "bwrap": "/usr/bin/bwrap",
+    "docker": "/usr/bin/docker",
+    "podman": "/usr/bin/podman",
+    "systemd-run": "/usr/bin/systemd-run"
+  },
+  "schema": "universal-evolve/doctor/1",
+  "version": "0.1.0.dev0"
+}

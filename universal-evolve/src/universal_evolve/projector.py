@@ -1,0 +1,350 @@
+"""Rebuildable public projections, kept up to date incrementally.
+
+The JSONL projections are append-only. Each sync appends the events committed
+since the last one, plus one row (the current document) for every candidate,
+packet and product those events changed, all stamped with the sync's ``seq``.
+A reader takes, for each key, the last row whose ``seq`` is at most
+``run.json``'s ``projection_seq``. ``.projection.json`` records how far each file
+was written; anything beyond that (a sync that crashed part-way) is truncated
+and rewritten. ``record sync --rebuild`` compacts every file to one row per key.
+"""
+
+import fcntl
+import hashlib
+import os
+import secrets
+import shutil
+from collections import Counter
+
+from .errors import EvolveError
+from .formats import (
+    atomic_write,
+    dumps,
+    fault,
+    fsync_dir,
+    loads,
+    publish_files,
+    read_tree,
+    store_dumps,
+    timestamp,
+)
+from .store import apply_event, empty_state
+
+ROWS = {"candidates": "candidate", "packets": "packet-row", "products": "product"}
+PROGRESS = ".projection.json"
+
+
+def replay(events):
+    state = empty_state()
+    for event in events:
+        apply_event(state, event)
+    return state
+
+
+def run_record(state: dict, seq: int):
+    run = state["run"]
+    candidates = list(state["candidates"].values())
+    packets = list(state["packets"].values())
+    launches = list(state["launches"].values())
+    external_proposals = any(p["operator"] != "inject" for p in packets)
+    funnel = dict(Counter(c["outcome"] for c in candidates if c["outcome"]))
+    funnel.update(
+        {
+            "issued": run["issued"],
+            "injected": sum(p["operator"] == "inject" for p in packets),
+            "seeds": sum(c["origin"] == "seed" for c in candidates),
+            "notes": len(state["notes"]),
+            "submissions": sum(p.get("submitted") is not None for p in packets),
+            "evaluator_launches": run["launched"],
+            "final_launches": run["final_launched"],
+            "functional_duplicates": sum(
+                bool(c.get("functional_duplicate_of")) for c in candidates
+            ),
+            "valid": sum(c.get("fitness") is not None for c in candidates),
+            "improved_best": sum(c.get("improved_best", False) for c in candidates),
+            "proposer_attempts": None
+            if external_proposals
+            else sum(p.get("attempts", 0) for p in packets),
+            "by_stage": dict(
+                Counter(
+                    launch["stage"]
+                    for launch in launches
+                    if not launch.get("final_attempt")
+                )
+            ),
+            "retries": sum(launch.get("retry", 0) > 0 for launch in launches),
+            "final_by_kind": dict(
+                Counter(
+                    state["finals"][launch["final_attempt"]]["kind"]
+                    for launch in launches
+                    if launch.get("final_attempt")
+                )
+            ),
+        }
+    )
+    for outcome in (
+        "parse_failed",
+        "unsafe_response",
+        "out_of_region",
+        "lease_expired",
+        "abandoned",
+        "cancelled",
+        "duplicate",
+    ):
+        funnel[outcome] = sum(p.get("outcome") == outcome for p in packets)
+    usage = list(state["usage"].values())
+    budget = run["config"]["budget"]
+    return {
+        "schema": "universal-evolve/run/1",
+        "id": run["id"],
+        "status": run["status"],
+        "created": run["started"],
+        "stop_reason": run.get("stop_reason"),
+        "evaluation_identity": run["evaluation_identity"],
+        "best": run.get("best"),
+        "integrity": run["integrity"],
+        "profiles": run["profiles"],
+        "limitations": run["limitations"],
+        "record_level": "resumable",
+        "history_complete": not external_proposals,
+        "history_incomplete_reasons": [
+            "Phase-0 in-session physical proposer attempts/raw responses are not captured."
+        ]
+        if external_proposals
+        else [],
+        "import": None,
+        "final_exposed": run.get("final_exposed", []),
+        "budgets": {
+            "limits": budget,
+            "issued": run["issued"],
+            "launched": run["launched"],
+            "reserved": sum(c["reserved"] for c in state["claims"].values()),
+            "final_launched": run["final_launched"],
+            "observed_cost": run["observed_cost"],
+            "cost_overshoot": max(0, run["observed_cost"] - budget["cost_usd"])
+            if budget["cost_usd"]
+            else 0,
+        },
+        "usage": {
+            "records": len(usage),
+            "by_status": dict(Counter(u["usage_status"] for u in usage)),
+            "cost_by_basis": {
+                basis: sum(
+                    u["cost"]
+                    for u in usage
+                    if u.get("cost_basis") == basis and u.get("cost") is not None
+                )
+                for basis in sorted(
+                    {u["cost_basis"] for u in usage if u.get("cost_basis")}
+                )
+            },
+        },
+        "funnel": funnel,
+        "stagnation": run["stagnation"],
+        "research_due": bool(
+            run["config"]["search"].get("research", {}).get("after", 0)
+            and run["stagnation"] >= run["config"]["search"]["research"]["after"]
+        ),
+        "pending_evaluations": sum(
+            c["state"] == "claimed" and not c.get("owner")
+            for c in state["claims"].values()
+        ),
+        "best_verification": {
+            key: value
+            for key, value in (
+                state["candidates"][run["best"]].get("verified") or {}
+            ).items()
+            if key in {"attempt", "outcome", "valid"}
+        }
+        if run.get("best")
+        else None,
+        "projection_seq": seq,
+    }
+
+
+def _rows(state, collection, keys, seq):
+    kind = ROWS[collection]
+    return "".join(
+        store_dumps(
+            {
+                "schema": f"universal-evolve/{kind}/1",
+                **state[collection][key],
+                "seq": seq,
+            }
+        )
+        + "\n"
+        for key in keys
+    )
+
+
+def _append(path, keep: int, content: str) -> int:
+    """Truncate to the recorded length, then append and fsync. Returns the new size."""
+    with path.open("a+b") as stream:
+        stream.truncate(keep)
+        stream.seek(keep)
+        stream.write(content.encode())
+        stream.flush()
+        os.fsync(stream.fileno())
+        return stream.tell()
+
+
+def _progress(store):
+    path = store.path / PROGRESS
+    try:
+        progress = loads(path.read_bytes())
+        sizes = progress["sizes"]
+        progress["seq"] + 0
+    except (OSError, EvolveError, KeyError, TypeError):
+        return None
+    for name in ("events.jsonl", *(f"{name}.jsonl" for name in ROWS)):
+        target = store.path / name
+        if (
+            not isinstance(sizes.get(name), int)
+            or not target.exists()
+            or target.stat().st_size < sizes[name]
+        ):
+            return None
+    return progress
+
+
+def _write_notes(store, state, keys):
+    for nid in keys:
+        note = state["notes"][nid]
+        metadata = {k: v for k, v in note.items() if k != "content"}
+        path = store.path / "notes" / (nid + ".md")
+        if not path.exists():
+            atomic_write(path, "---\n" + dumps(metadata) + "\n---\n" + note["content"])
+
+
+def _publish_best(store, state):
+    best = state["run"].get("best")
+    best_record = {
+        "schema": "universal-evolve/best/1",
+        "candidate": best,
+        "score": None,
+        "fitness": None,
+    }
+    best_files = {}
+    if best:
+        candidate = state["candidates"][best]
+        files, _ = read_tree(
+            store.path / "candidates" / best / "files",
+            state["run"]["config"]["candidate"]["paths"],
+            state["run"]["config"]["candidate"]["max_bytes"],
+        )
+        best_files = {"files/" + name: content for name, content in files.items()}
+        best_record.update(
+            score=candidate["score"],
+            fitness=candidate["fitness"],
+            identity=candidate["identity"],
+            verified=candidate.get("verified"),
+        )
+    # A symlink switches the *entire* best snapshot atomically. Updating
+    # individual files first could expose a mixture of two candidates.
+    best_files["best.json"] = (dumps(best_record) + "\n").encode()
+    version = (
+        (best or "empty")
+        + "-"
+        + hashlib.sha256(dumps(best_record).encode()).hexdigest()[:12]
+    )
+    current_best = store.path / "best"
+    target = ".best/" + version
+    if current_best.is_symlink() and os.readlink(current_best) == target:
+        return
+    previous = os.readlink(current_best) if current_best.is_symlink() else None
+    version_path = store.path / ".best" / version
+    if not version_path.exists():
+        temporary = version_path.with_name(version_path.name + ".tmp")
+        if temporary.exists():
+            # The projector lock excludes live writers; this is our own
+            # interrupted projection, not authoritative candidate content.
+            shutil.rmtree(temporary)
+        publish_files(version_path, best_files)
+    link = store.path / (".best-link-" + secrets.token_hex(6) + ".tmp")
+    os.symlink(target, link)
+    if current_best.exists() and not current_best.is_symlink():
+        os.rename(
+            current_best, store.path / ".best" / ("legacy-" + secrets.token_hex(6))
+        )
+    os.replace(link, current_best)
+    fsync_dir(store.path)
+    # Keep the current snapshot and the one before it, for readers mid-switch.
+    keep = {version, (previous or "").removeprefix(".best/")}
+    for entry in (store.path / ".best").iterdir():
+        if entry.name not in keep and not entry.name.endswith(".tmp"):
+            shutil.rmtree(entry, ignore_errors=True)
+
+
+def _write_final(store, state):
+    if not (state["finals"] or state["run"].get("sealed_at")):
+        return
+    content = (
+        dumps(
+            {
+                "schema": "universal-evolve/final/1",
+                "sealed_at": state["run"].get("sealed_at"),
+                "attempts": list(state["finals"].values()),
+            }
+        )
+        + "\n"
+    )
+    path = store.path / "final.json"
+    if not path.exists() or path.read_text() != content:
+        atomic_write(path, content)
+
+
+def sync(store, *, rebuild=False):
+    with (store.path / "projection.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if rebuild:
+            state, seq = store.snapshot()
+            if state["run"]:
+                with store.tx(
+                    "projection_rebuilt", {"through": seq, "at": timestamp()}
+                ):
+                    pass
+        state, seq = store.snapshot()
+        if not state["run"]:
+            return
+        progress = None if rebuild else _progress(store)
+        if progress is None:
+            # Full, compacted rewrite: one row per key.
+            sizes = {}
+            for collection in ROWS:
+                path = store.path / f"{collection}.jsonl"
+                atomic_write(path, _rows(state, collection, state[collection], seq))
+                sizes[path.name] = path.stat().st_size
+            events = store.events(through=seq)
+            path = store.path / "events.jsonl"
+            atomic_write(path, "".join(dumps(event) + "\n" for event in events))
+            sizes[path.name] = path.stat().st_size
+            fault("mid_projection")
+            _write_notes(store, state, state["notes"])
+        elif progress["seq"] < seq:
+            sizes = dict(progress["sizes"])
+            events = store.events(after=progress["seq"], through=seq)
+            changed = {collection: set() for collection in (*ROWS, "notes")}
+            for event in events:
+                patch = event["data"].get("changes", {})
+                for collection in changed:
+                    changed[collection].update(patch.get(collection, {}))
+            for collection in ROWS:
+                name = f"{collection}.jsonl"
+                sizes[name] = _append(
+                    store.path / name,
+                    sizes[name],
+                    _rows(state, collection, sorted(changed[collection]), seq),
+                )
+            sizes["events.jsonl"] = _append(
+                store.path / "events.jsonl",
+                sizes["events.jsonl"],
+                "".join(dumps(event) + "\n" for event in events),
+            )
+            fault("mid_projection")
+            _write_notes(store, state, sorted(changed["notes"]))
+        else:
+            sizes = progress["sizes"]
+        atomic_write(store.path / PROGRESS, dumps({"seq": seq, "sizes": sizes}) + "\n")
+        _publish_best(store, state)
+        _write_final(store, state)
+        atomic_write(store.path / "run.json", dumps(run_record(state, seq)) + "\n")

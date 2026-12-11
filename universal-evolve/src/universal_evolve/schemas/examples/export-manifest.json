@@ -1,0 +1,14 @@
+{
+  "capabilities": {
+    "multi_objective": false,
+    "notes": true,
+    "products": false
+  },
+  "engine": "openevolve",
+  "engine_version": "0.2.18",
+  "fidelity": [
+    "stages are exported as cascade thresholds",
+    "notes are inlined into the system message"
+  ],
+  "schema": "universal-evolve/export-manifest/1"
+}

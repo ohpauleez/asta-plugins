@@ -1,0 +1,302 @@
+import math
+import os
+import shutil
+import tomllib
+from copy import deepcopy
+from pathlib import Path
+
+from .errors import EvolveError
+from .formats import candidate_paths, duration, path_name, text
+from .schemas import validate
+
+COMMENTS = {
+    **dict.fromkeys(["python", "julia", "r", "mojo", "bash"], "#"),
+    **dict.fromkeys(
+        ["rust", "java", "c", "cpp", "go", "javascript", "typescript", "swift"], "//"
+    ),
+    "text": None,
+    "markdown": None,
+}
+# [final] keys that default to [evaluate]'s value. Commands, inputs, stages,
+# thresholds and execute_inputs belong to the final evaluator's own directory.
+INHERITED = (
+    "timeout",
+    "score_timeout",
+    "repeats",
+    "aggregate",
+    "infra_retries",
+    "env",
+    "network",
+    "container",
+)
+# Engine-written validation output is never an evaluator input.
+VALIDATION_FILE = "validation.json"
+
+
+def evaluator_defaults(raw: dict, base: dict | None = None):
+    """Defaults for [evaluate], or for [final] when ``base`` is the raw [evaluate]."""
+    result = {
+        "score_timeout": "60s",
+        "stages": ["main"],
+        "thresholds": {},
+        "repeats": 1,
+        "aggregate": "mean",
+        "infra_retries": 1,
+        "env": {},
+        "network": False,
+        "execute_inputs": [],
+        "timeout": "60s",
+    }
+    if base is None:
+        result["workers"] = min(4, os.cpu_count() or 1)
+    else:
+        result.update({k: deepcopy(base[k]) for k in INHERITED if k in base})
+    explicit = {
+        **{
+            k: v
+            for k, v in (base or {}).get("limits", {}).items()
+            if k != "cpu_seconds"
+        },
+        **raw.get("limits", {}),
+    }
+    result.update(deepcopy({k: v for k, v in raw.items() if k != "limits"}))
+    limits = {
+        "cpu_seconds": max(1, math.ceil(2 * duration(result["timeout"]))),
+        "memory_mb": 4096,
+        "open_files": 1024,
+        "output_bytes": 1048576,
+        "result_bytes": 1048576,
+        "artifacts_bytes": 16777216,
+        "disk_mb": 1024,
+        **explicit,
+    }
+    limits.setdefault("file_bytes", limits["disk_mb"] * 1024**2)
+    result["limits"] = limits
+    for key in ("timeout", "score_timeout"):
+        if duration(result[key]) <= 0:
+            raise EvolveError(f"nonpositive_timeout: {key}")
+    if set(result["thresholds"]) != set(result["stages"][:-1]):
+        raise EvolveError("thresholds_must_match_nonranking_stages")
+    return result
+
+
+def plan_size(spec: dict) -> int:
+    return len(spec["stages"]) * spec["repeats"]
+
+
+def normalize(raw: dict) -> dict:
+    validate("task", raw)
+    config = deepcopy(raw)
+    task, candidate = config["task"], config["candidate"]
+    objectives = config.get("objectives")
+    if objectives:
+        if "objective" in task or "combine" not in task:
+            raise EvolveError("multiobjective_requires_combine_and_no_task_objective")
+        names = [o["name"] for o in objectives]
+        if len(set(names)) != len(names) or any(
+            o["lower"] >= o["upper"] for o in objectives
+        ):
+            raise EvolveError("invalid_objectives")
+        if task["combine"] == "lexicographic":
+            priorities = [o.get("priority") for o in objectives]
+            resolution = task.setdefault("combine_resolution", 0.001)
+            if (
+                None in priorities
+                or len(set(priorities)) != len(priorities)
+                or not math.isclose(1 / resolution, round(1 / resolution))
+                or 1 / resolution > 1000
+            ):
+                raise EvolveError("invalid_lexicographic_configuration")
+        elif "combine_resolution" in task or any("priority" in o for o in objectives):
+            raise EvolveError("lexicographic_only_option")
+    elif "objective" not in task or "combine" in task or "combine_resolution" in task:
+        raise EvolveError("single_objective_required")
+    candidate_paths(candidate["paths"])
+    if candidate["kind"] != "files" and len(candidate["paths"]) != 1:
+        raise EvolveError("single_file_kind_requires_one_path")
+    candidate.setdefault(
+        "editable", "whole" if candidate["kind"] == "prompt" else "evolve-block"
+    )
+    if candidate["kind"] == "prompt":
+        candidate.setdefault("language", "text")
+        if candidate["editable"] != "whole":
+            raise EvolveError("prompt_must_be_whole")
+    if candidate.get("language") not in COMMENTS:
+        raise EvolveError("unsupported_or_missing_language")
+    if (
+        candidate["editable"] == "evolve-block"
+        and COMMENTS[candidate["language"]] is None
+    ):
+        raise EvolveError("language_has_no_line_comments")
+    candidate.setdefault("max_bytes", 262144)
+    candidate.setdefault("seeds", [])
+    candidate.setdefault("protected", "shared")
+    config["context"] = {
+        "files": [],
+        "notes_max_chars": 8000,
+        "visible_metrics": "all",
+        **config.get("context", {}),
+    }
+    raw_evaluate = config["evaluate"]
+    config["evaluate"] = evaluator_defaults(raw_evaluate)
+    if "final" in config:
+        config["final"] = evaluator_defaults(config["final"], raw_evaluate)
+        config["final"].setdefault("kind", "heldout")
+        if not Path(config["final"]["dir"]).is_absolute():
+            path_name(config["final"]["dir"])
+        elif ".." in Path(config["final"]["dir"]).parts:
+            raise EvolveError("final_directory_traversal")
+    config["evaluation"] = {
+        "profile": "cooperative",
+        "cleanup": "process-group",
+        "claim_ttl": "60s",
+        "pass_env": [],
+        **config.get("evaluation", {}),
+    }
+    if duration(config["evaluation"]["claim_ttl"]) <= 0:
+        raise EvolveError("claim_ttl_must_be_positive")
+    config["proposer"] = {
+        "kind": "in-session",
+        "mode": "files",
+        "profile": "cooperative",
+        "max_prompt_bytes": 120000,
+        **config.get("proposer", {}),
+    }
+    config["search"] = {
+        "islands": 3,
+        "island_capacity": 20,
+        "migration_interval": 25,
+        "alpha": 1.0,
+        "epsilon": 0.1,
+        "inspirations": 3,
+        "repair_pool_size": 10,
+        "repair_attempts": 2,
+        "operators": {"diff": 0.55, "rewrite": 0.25, "crossover": 0.1, "fix": 0.1},
+        "outside_edits": "restore",
+        "feedback_max_chars": 4000,
+        "front_capacity": 64,
+        "front_inspirations": True,
+        "selection": "scalar",
+        **config.get("search", {}),
+    }
+    if (
+        not config["search"]["operators"]
+        or sum(config["search"]["operators"].values()) <= 0
+    ):
+        raise EvolveError("empty_operator_distribution")
+    config["budget"] = {
+        "final_evaluations": 20,
+        "wall": "24h",
+        "cost_usd": 0,
+        "cost_bases": ["native-reported"],
+        "unknown_cost": "stop",
+        "stagnation": 0,
+        "attempts_per_packet": 2,
+        "max_active_packets": 8,
+        "lease": "30m",
+        "stop_grace": "60s",
+        **config["budget"],
+    }
+    for key in ("wall", "lease"):
+        if duration(config["budget"][key]) <= 0:
+            raise EvolveError(f"nonpositive_duration: budget.{key}")
+    return config
+
+
+def load(task: Path, overrides: tuple[str, ...] = ()) -> tuple[Path, dict]:
+    source = task / "evolve.toml" if task.is_dir() else task
+    try:
+        config = tomllib.loads(text(source.read_bytes()))
+        for override in overrides:
+            key, value = override.split("=", 1)
+            parsed = tomllib.loads("value = " + value)["value"]
+            target = config
+            parts = key.split(".")
+            for part in parts[:-1]:
+                target = target.setdefault(part, {})
+            target[parts[-1]] = parsed
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        raise EvolveError(f"configuration: {exc}") from exc
+    return source.parent.resolve(), normalize(config)
+
+
+def environment(config: dict) -> dict:
+    """The base environment of every evaluator launch.
+
+    Nothing else is inherited from the calling process, except names listed in
+    ``evaluation.pass_env``. ``start`` freezes these values into the run, so
+    launches behave the same whichever shell runs ``tell`` or ``work``.
+    """
+    frozen = config["evaluation"].get("environment", {})
+    return {
+        "PATH": frozen.get("PATH", os.environ.get("PATH", os.defpath)),
+        "HOME": frozen.get("HOME", os.environ.get("HOME", str(Path.home()))),
+        "LANG": frozen.get("LANG", "C.UTF-8"),
+    }
+
+
+def input_files(root: Path, patterns: list[str]) -> dict[str, Path]:
+    result = {}
+    for pattern in patterns:
+        if Path(pattern).is_absolute() or ".." in pattern.split("/") or "\\" in pattern:
+            raise EvolveError(f"unsafe_input_glob: {pattern}")
+        matched = sorted(root.glob(pattern))
+        count = 0
+        for path in matched:
+            if path.is_symlink():
+                raise EvolveError(f"symlink_input: {path}")
+            if path.is_dir():
+                continue
+            relative = path.relative_to(root).as_posix()
+            if relative == VALIDATION_FILE:
+                continue
+            path_name(relative)
+            if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+                raise EvolveError(f"unsafe_input: {path}")
+            for ancestor in path.relative_to(root).parents:
+                if (root / ancestor).is_symlink():
+                    raise EvolveError(f"symlink_input_parent: {path}")
+            result[relative] = path
+            count += 1
+        if not count:
+            raise EvolveError(f"input_glob_empty: {pattern}")
+    return dict(sorted(result.items()))
+
+
+def work_root(path: Path, allow_project=False) -> Path:
+    path = path.expanduser().resolve()
+    home = Path.home().resolve()
+    if not allow_project:
+        for ancestor in (path, *path.parents):
+            if ancestor == home or ancestor == Path("/"):
+                break
+            if any(
+                (ancestor / item).exists()
+                for item in (
+                    ".git",
+                    "opencode.json",
+                    "opencode.jsonc",
+                    ".opencode",
+                    ".claude",
+                    "AGENTS.md",
+                )
+            ):
+                raise EvolveError(f"project_work_root: {ancestor}")
+    return path
+
+
+def runtime(config: dict) -> str | None:
+    if config["evaluation"]["profile"] != "contained":
+        return None
+    requested = config["evaluation"].get("runtime")
+    choices = [requested] if requested else ["bwrap", "podman", "docker"]
+    for choice in choices:
+        if shutil.which(choice):
+            if choice != "bwrap":
+                for section in ("evaluate", "final"):
+                    if section in config and "@sha256:" not in config[section].get(
+                        "container", {}
+                    ).get("image", ""):
+                        raise EvolveError(f"pinned_container_image_required: {section}")
+            return choice
+    raise EvolveError("contained_runtime_unavailable", 5)

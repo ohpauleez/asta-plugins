@@ -1,0 +1,13 @@
+{
+  "agent": "claude",
+  "billing": "subscription",
+  "concurrency": 2,
+  "effort": "high",
+  "kind": "headless",
+  "max_prompt_bytes": 0,
+  "mode": "message",
+  "model": "",
+  "profile": "cooperative",
+  "schema": "universal-evolve/proposer-config/1",
+  "timeout": "15m"
+}

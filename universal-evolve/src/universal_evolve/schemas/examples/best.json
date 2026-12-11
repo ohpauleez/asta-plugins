@@ -1,0 +1,15 @@
+{
+  "candidate": "c-000001",
+  "fitness": 2.1666666406666666,
+  "identity": "2369fe479ba7f1d8db0360431bf8fa59edfb6eee053d69ac16efcfe7bd173916",
+  "schema": "universal-evolve/best/1",
+  "score": 2.1666666406666666,
+  "verified": {
+    "attempt": "f-000002",
+    "fitness": 2.166666640658,
+    "outcome": "ranked",
+    "outcome_reason": null,
+    "score": 2.166666640658,
+    "valid": true
+  }
+}

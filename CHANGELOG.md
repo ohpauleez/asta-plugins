@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Start `universal-evolve/`, an independent evolutionary search engine (Phase 0, in development). It has an ask/tell loop in which only the engine's evaluator runs can score, seeds, injected candidates and research notes, SQLite-backed budgets and claims with recoverable, append-only records, cooperative or contained (bubblewrap or Podman) evaluation in a minimal frozen environment, verification and sealing, a hostile-candidate validation suite for Python, C, Rust, Go and Java candidates, schemas with golden examples, hardened task templates (an oracle-counting Python harness, offline builds in four languages, model discovery with extrapolation splits), five example tasks with controls and traps, reports with a best-so-far curve, a deterministic mock proposer, and a Headless support library tested against a fake binary and the real SDK. Reaching a limit drains a run instead of cancelling work in progress, and the scorer decides whether a crashing candidate is invalid (plan revision 4, after the implementation review). The Asta passthrough, skills and unattended proposers come later. No live model runs or benchmarks are claimed; the remaining release blockers are listed in `universal-evolve/docs/evidence.md`.
+
 - Scheduled Overleaf sync uses smaller Git checkouts when the workspace keeps
   large files outside the paper directory.
 

@@ -1,0 +1,100 @@
+{
+  "attempts": [
+    {
+      "candidates": [
+        {
+          "dev_fitness": 2.1666666406666666,
+          "final": {
+            "eval_launches": 1,
+            "eval_seconds": 0.12836246797814965,
+            "feedback": "Exactly feasible on the 1e-12 grid.",
+            "fingerprint": null,
+            "fitness": 2.166666640658,
+            "gates": {},
+            "instances": null,
+            "launches": [
+              "l-000006"
+            ],
+            "metrics": {
+              "exact_sum": "1083333320329/500000000000"
+            },
+            "outcome": "ranked",
+            "outcome_reason": null,
+            "private": {},
+            "score": 2.166666640658,
+            "screened_at": null,
+            "stages": [
+              {
+                "launches": [
+                  "l-000006"
+                ],
+                "score": 2.166666640658,
+                "stage": "main",
+                "valid": true
+              }
+            ],
+            "valid": true
+          },
+          "id": "c-000001"
+        }
+      ],
+      "dataset_version": "exact-rational-1e-12-v1",
+      "final_identity": "6100e6ca3cf6e3ea950635a518ea9275d4f1dd9488d61db8d6622792754f9f22",
+      "finished": "2026-12-11T19:48:16.099Z",
+      "id": "f-000001",
+      "kind": "verify",
+      "launches_used": 1,
+      "started": "2026-12-11T19:48:15.956Z",
+      "status": "completed"
+    },
+    {
+      "candidates": [
+        {
+          "dev_fitness": 2.1666666406666666,
+          "final": {
+            "eval_launches": 1,
+            "eval_seconds": 0.12225900986231863,
+            "feedback": "Exactly feasible on the 1e-12 grid.",
+            "fingerprint": null,
+            "fitness": 2.166666640658,
+            "gates": {},
+            "instances": null,
+            "launches": [
+              "l-000007"
+            ],
+            "metrics": {
+              "exact_sum": "1083333320329/500000000000"
+            },
+            "outcome": "ranked",
+            "outcome_reason": null,
+            "private": {},
+            "score": 2.166666640658,
+            "screened_at": null,
+            "stages": [
+              {
+                "launches": [
+                  "l-000007"
+                ],
+                "score": 2.166666640658,
+                "stage": "main",
+                "valid": true
+              }
+            ],
+            "valid": true
+          },
+          "id": "c-000001"
+        }
+      ],
+      "dataset_version": "exact-rational-1e-12-v1",
+      "final_identity": "6100e6ca3cf6e3ea950635a518ea9275d4f1dd9488d61db8d6622792754f9f22",
+      "finished": "2026-12-11T19:48:16.251Z",
+      "id": "f-000002",
+      "kind": "verify",
+      "launches_used": 1,
+      "started": "2026-12-11T19:48:16.112Z",
+      "status": "completed"
+    }
+  ],
+  "schema": "universal-evolve/final/1",
+  "sealed_at": "2026-12-11T19:48:16.112Z"
+}

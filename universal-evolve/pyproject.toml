@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "universal-evolve"
+version = "0.1.0.dev0"
+description = "Evaluator-owned, auditable evolutionary search"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = ["click>=8.1", "jsonschema>=4.23"]
+
+[project.scripts]
+universal-evolve = "universal_evolve.cli:main"
+
+[project.optional-dependencies]
+headless = ["headless-cli>=0.7.0"]
+plot = ["matplotlib>=3.9"]
+examples = ["numpy==2.3.5", "scipy==1.16.3"]
+dev = ["pytest>=8", "hypothesis>=6.120", "ruff>=0.14"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/universal_evolve"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+ignore = ["E501"]

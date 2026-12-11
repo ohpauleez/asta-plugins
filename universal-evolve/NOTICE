@@ -1,0 +1,20 @@
+universal-evolve
+Copyright 2026 universal-evolve contributors
+Licensed under Apache-2.0 (see LICENSE).
+
+Ideas are reimplemented, not copied from reference engines. No reference engine
+source is vendored or required by this Phase-0 package.
+
+Sources of ideas / future compatibility targets:
+- OpenEvolve, https://github.com/algorithmicsuperintelligence/openevolve
+  Apache-2.0; e833158b1732a8cbad19eb1893212495ef9ff194
+- ShinkaEvolve, https://github.com/SakanaAI/ShinkaEvolve
+  Apache-2.0; 9de6a24642f91367ed25af3b3b91619610bbe28d
+- LEVI, https://github.com/ttanv/levi
+  MIT; e992e30be9a53e9f779ea33af82df012325a346b
+- LoongFlow, https://github.com/baidu-baige/LoongFlow
+  Apache-2.0; 945c78bc1554f8281aac40320b3599bd68d528d7
+- Headless, https://github.com/RobertTLange/headless-cli (future protocol: 0.7.0)
+- AlphaEvolve white paper, arXiv:2506.13131; PIKE, arXiv:2511.16964.
+
+These citations are not claims of compatibility or reproduced scientific results.

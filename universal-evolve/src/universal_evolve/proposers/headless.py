@@ -1,0 +1,529 @@
+"""Shared Headless support for the bridge (Phase 1.2) and the proposer (Phase 2.3).
+
+Plan §7.3. Everything here is checked against Headless 0.7.0:
+
+- the capability matrix and the allowed mode × profile combinations;
+- preflight: the version, the SDK protocol, ``--check`` and ``--print-command --json``;
+- the exact option mapping, for the CLI and for the SDK (``headless_cli``);
+- billing (Claude and Codex default to the subscription; exit 78 is final);
+- usage, normalized to ``universal-evolve/usage/1``;
+- attempts and retries.
+
+Nothing here runs a model by itself: callers decide when to spend.
+"""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from .. import headless_usage
+from ..errors import EvolveError
+from ..formats import duration
+
+MINIMUM_HEADLESS = (0, 7, 0)
+SDK_PROTOCOL = 1
+# Claude Code accepts --allow none (no tools) from this version on.
+MINIMUM_CLAUDE_FOR_NONE = (2, 1, 299)
+# Linux limits one argument to 128 KiB; argv agents get the prompt as one.
+ARGV_PROMPT_BYTES = 120_000
+# A practical budget for prompts sent on stdin, about 100k tokens.
+STDIN_PROMPT_BYTES = 400_000
+BILLING_UNAVAILABLE = 78
+PREFLIGHT_FAILED = 7
+# The outer kill fires this long after Headless's own --timeout.
+KILL_MARGIN = 30
+
+
+@dataclass(frozen=True)
+class Capability:
+    allow_none: bool
+    output_schema: bool
+    read_only: str
+    prompt: str  # "stdin" or "argv"
+    billing: bool
+
+
+CAPABILITIES = {
+    "claude": Capability(
+        True,
+        True,
+        "Read, Grep, Glob, LS, WebFetch, WebSearch (host-wide)",
+        "stdin",
+        True,
+    ),
+    "codex": Capability(True, True, "read-only sandbox plus web search", "stdin", True),
+    "opencode": Capability(
+        False,
+        False,
+        "read, webfetch, websearch, codesearch (host-wide); edit, bash and task denied",
+        "argv",
+        False,
+    ),
+    "pi": Capability(False, False, "agent-specific", "argv", False),
+    "cursor": Capability(False, False, "agent-specific", "argv", False),
+    "antigravity": Capability(False, False, "agent-specific", "argv", False),
+    "gemini": Capability(False, False, "plan mode", "stdin", False),
+    "acp": Capability(False, False, "backend-specific", "stdin", False),
+}
+# The final message's shape in message mode (--output-schema, Claude and Codex).
+RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "schema": {"type": "string"},
+        "summary": {"type": "string"},
+        "files": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"},
+                },
+                "required": ["path", "content"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["schema", "summary", "files"],
+    "additionalProperties": False,
+}
+
+
+@dataclass(frozen=True)
+class Invocation:
+    """One agent configuration, resolved and checked against the matrix."""
+
+    agent: str
+    mode: str
+    profile: str
+    allow: str
+    docker: bool
+    output_schema: bool
+    billing: str | None
+    model: str | None
+    effort: str | None
+    timeout_seconds: int
+    prompt_bytes: int
+    acp_agent: str | None = None
+    acp_command: str | None = None
+    notes: tuple[str, ...] = field(default=())
+
+
+def _refuse(reason: str):
+    raise EvolveError(reason, PREFLIGHT_FAILED)
+
+
+def plan(proposer: dict, *, trust_local: bool = False) -> Invocation:
+    """Resolve ``[proposer]`` to an allowed combination, or refuse with exit 7."""
+    agent = proposer.get("agent", "opencode")
+    if agent not in CAPABILITIES:
+        _refuse(f"unknown_headless_agent: {agent}")
+    capability = CAPABILITIES[agent]
+    mode = proposer.get("mode", "message")
+    profile = proposer.get("profile", "cooperative")
+    notes = []
+    if agent == "acp" and not (
+        proposer.get("acp_agent") or proposer.get("acp_command")
+    ):
+        _refuse("acp_requires_acp_agent_or_acp_command")
+    output_schema = False
+    if mode == "message" and profile == "cooperative":
+        docker = False
+        if capability.allow_none:
+            allow, output_schema = "none", capability.output_schema
+        else:
+            allow = "read-only"
+            notes.append(
+                f"read-only allows {capability.read_only}: host-wide reads are possible"
+            )
+    elif mode == "message" and profile == "contained":
+        # --allow none and --output-schema are unavailable with --docker.
+        allow, docker = "read-only", True
+    elif mode == "files" and profile == "contained":
+        allow, docker = "yolo", True
+        notes.append("the container mounts only the workspace")
+    elif mode == "files" and profile == "cooperative":
+        if not trust_local:
+            _refuse("files_mode_on_the_host_requires_trust_local")
+        allow, docker = "yolo", False
+        notes.append("--trust-local: the agent runs with every tool on the host")
+    else:
+        _refuse(f"unsupported_combination: {mode} x {profile}")
+    billing = proposer.get("billing", "subscription")
+    if not capability.billing:
+        if billing != "subscription":
+            _refuse(f"billing_is_claude_and_codex_only: {agent}")
+        billing = None
+    limit = ARGV_PROMPT_BYTES if capability.prompt == "argv" else STDIN_PROMPT_BYTES
+    requested = proposer.get("max_prompt_bytes") or 0
+    if requested > limit:
+        _refuse(f"max_prompt_bytes_above_{capability.prompt}_limit: {limit}")
+    return Invocation(
+        agent=agent,
+        mode=mode,
+        profile=profile,
+        allow=allow,
+        docker=docker,
+        output_schema=output_schema,
+        billing=billing,
+        model=proposer.get("model") or None,
+        effort=proposer.get("effort") or None,
+        timeout_seconds=max(1, round(duration(proposer.get("timeout", "15m")))),
+        prompt_bytes=requested or limit,
+        acp_agent=proposer.get("acp_agent") or None,
+        acp_command=proposer.get("acp_command") or None,
+        notes=tuple(notes),
+    )
+
+
+def environment(invocation: Invocation, base: dict | None = None) -> dict:
+    """The agent's environment. Billing goes through HEADLESS_BILLING (the SDK has no argument)."""
+    env = dict(os.environ if base is None else base)
+    env.pop("HEADLESS_BILLING", None)
+    if invocation.billing:
+        env["HEADLESS_BILLING"] = invocation.billing
+    return env
+
+
+def write_schema(directory: Path) -> Path:
+    path = directory / "response.schema.json"
+    path.write_text(json.dumps(RESPONSE_SCHEMA, indent=2) + "\n")
+    return path
+
+
+def cli_args(
+    invocation: Invocation,
+    workspace: Path,
+    prompt_file: Path,
+    *,
+    schema_file: Path | None = None,
+    print_command: bool = False,
+) -> list[str]:
+    """CLI arguments (without the executable), per the mapping table in §7.3."""
+    args = [invocation.agent, "--prompt-file", str(prompt_file)]
+    if invocation.model:
+        args += ["--model", invocation.model]
+    if invocation.effort:
+        args += ["--reasoning-effort", invocation.effort]
+    args += ["--allow", invocation.allow]
+    if invocation.output_schema:
+        if schema_file is None:
+            raise ValueError("this invocation needs the response schema file")
+        args += ["--output-schema", str(schema_file)]
+    args += ["--work-dir", str(workspace)]
+    if invocation.docker:
+        args.append("--docker")
+    if invocation.acp_agent:
+        args += ["--acp-agent", invocation.acp_agent]
+    if invocation.acp_command:
+        args += ["--acp-command", invocation.acp_command]
+    if invocation.billing:
+        args += ["--billing", invocation.billing]
+    args += ["--timeout", str(invocation.timeout_seconds)]
+    return args + (["--print-command", "--json"] if print_command else ["--usage"])
+
+
+def sdk_kwargs(
+    invocation: Invocation,
+    workspace: Path,
+    prompt: str,
+    *,
+    schema_file: Path | None = None,
+    base_env: dict | None = None,
+) -> dict:
+    """Keyword arguments for ``headless_cli.AsyncHeadless.run`` (or ``Headless.run``)."""
+    kwargs = {
+        "prompt": prompt,
+        "allow": invocation.allow,
+        "work_dir": str(workspace),
+        "docker": invocation.docker,
+        "timeout_seconds": invocation.timeout_seconds,
+        "process_timeout_seconds": invocation.timeout_seconds + KILL_MARGIN,
+        "usage": True,
+        "env": environment(invocation, base_env),
+        "check": False,
+    }
+    if invocation.model:
+        kwargs["model"] = invocation.model
+    if invocation.effort:
+        kwargs["reasoning_effort"] = invocation.effort
+    if invocation.output_schema:
+        if schema_file is None:
+            raise ValueError("this invocation needs the response schema file")
+        kwargs["output_schema"] = str(schema_file)
+    if invocation.acp_agent:
+        kwargs["acp_agent"] = invocation.acp_agent
+    if invocation.acp_command:
+        kwargs["acp_command"] = invocation.acp_command
+    return kwargs
+
+
+def _version(text: str) -> tuple[int, ...] | None:
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", text or "")
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def _call(binary, args, env, timeout=60):
+    try:
+        return subprocess.run(
+            [binary, *args], capture_output=True, text=True, env=env, timeout=timeout
+        )
+    except FileNotFoundError:
+        _refuse(f"headless_not_found: {binary}")
+    except subprocess.TimeoutExpired:
+        _refuse(f"headless_timed_out: {' '.join(args[:2])}")
+
+
+def _sdk_data(result, command):
+    try:
+        envelope = json.loads(result.stdout)
+    except ValueError:
+        _refuse(f"headless_{command}_not_sdk_json")
+    if (
+        not isinstance(envelope, dict)
+        or envelope.get("protocolVersion") != SDK_PROTOCOL
+        or envelope.get("type") != "result"
+        or envelope.get("command") != command
+        or not isinstance(envelope.get("data"), dict)
+    ):
+        _refuse(f"headless_sdk_protocol_mismatch: {command}")
+    return envelope["data"]
+
+
+def preflight(
+    invocation: Invocation,
+    workspace: Path,
+    *,
+    binary: str = "headless",
+    env: dict | None = None,
+) -> dict:
+    """Check everything an attempt needs, without running the agent. Refuses with exit 7.
+
+    The returned record (versions, the agent's check row, and the effective
+    command from ``--print-command --json``) belongs in ``run.json``.
+    """
+    env = environment(invocation, env)
+    version_text = _call(binary, ["--version"], env).stdout.strip()
+    version = _version(version_text)
+    if version is None or version < MINIMUM_HEADLESS:
+        _refuse(f"headless_too_old: {version_text or 'unknown'} (0.7.0 or later)")
+    capabilities = _sdk_data(
+        _call(binary, ["capabilities", "--sdk-format", "json"], env), "capabilities"
+    )
+    if invocation.agent not in capabilities.get("agents", []):
+        _refuse(f"headless_does_not_know_agent: {invocation.agent}")
+    check = _sdk_data(_call(binary, ["--check", "--sdk-format", "json"], env), "check")
+    row = next(
+        (a for a in check.get("agents", []) if a.get("agent") == invocation.agent), None
+    )
+    if not row or not row.get("available"):
+        _refuse(f"agent_unavailable: {invocation.agent}")
+    if invocation.agent == "claude" and invocation.allow == "none":
+        found = _version(str(row.get("version")))
+        if found is None or found < MINIMUM_CLAUDE_FOR_NONE:
+            _refuse(
+                f"claude_too_old_for_allow_none: {row.get('version')} (2.1.299 or later)"
+            )
+    docker = check.get("docker") or {}
+    if invocation.docker and not docker.get("available"):
+        _refuse("docker_unavailable_for_contained_proposer")
+    schema = write_schema(workspace) if invocation.output_schema else None
+    prompt = workspace / "packet.md"
+    created = not prompt.exists()
+    if created:
+        prompt.write_text("preflight\n")
+    try:
+        printed = _call(
+            binary,
+            cli_args(
+                invocation, workspace, prompt, schema_file=schema, print_command=True
+            ),
+            env,
+        )
+    finally:
+        if created:
+            prompt.unlink()
+    try:
+        effective = json.loads(printed.stdout)
+    except ValueError:
+        effective = None
+    if printed.returncode or not isinstance(effective, dict):
+        _refuse("print_command_failed: " + (printed.stderr or printed.stdout)[-500:])
+    if effective.get("agent") != invocation.agent:
+        _refuse(f"print_command_agent_mismatch: {effective.get('agent')}")
+    return {
+        "headless_version": ".".join(map(str, version)),
+        "sdk_protocol": SDK_PROTOCOL,
+        "agent": row,
+        "docker": docker if invocation.docker else None,
+        "effective": effective,
+        "invocation": asdict(invocation),
+        "capability": asdict(CAPABILITIES[invocation.agent]),
+    }
+
+
+@dataclass
+class Attempt:
+    number: int
+    outcome: str  # ok, empty, failed, timeout, billing_unavailable, unavailable
+    retryable: bool
+    exit_code: int | None
+    final_message: str
+    usage: dict
+    seconds: float
+    stderr: str = ""
+
+
+def _classify(number, code, message, usage, seconds, stderr) -> Attempt:
+    if code == BILLING_UNAVAILABLE:
+        outcome, retryable = "billing_unavailable", False
+    elif code:
+        outcome, retryable = "failed", True
+    elif not message.strip():
+        outcome, retryable = "empty", True
+    else:
+        outcome, retryable = "ok", False
+    return Attempt(
+        number, outcome, retryable, code, message, usage, seconds, stderr[-4000:]
+    )
+
+
+def run_cli(
+    invocation: Invocation,
+    workspace: Path,
+    *,
+    number: int = 1,
+    binary: str = "headless",
+    prompt_file: Path | None = None,
+    env: dict | None = None,
+) -> Attempt:
+    """One attempt through the CLI. The outer kill fires at timeout + ``KILL_MARGIN`` s."""
+    prompt_file = prompt_file or workspace / "packet.md"
+    schema = write_schema(workspace) if invocation.output_schema else None
+    start = time.monotonic()
+    try:
+        process = subprocess.Popen(
+            [binary, *cli_args(invocation, workspace, prompt_file, schema_file=schema)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=environment(invocation, env),
+            cwd=workspace,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return Attempt(
+            number,
+            "unavailable",
+            False,
+            None,
+            "",
+            headless_usage.normalize(None),
+            0.0,
+            str(exc),
+        )
+    try:
+        stdout, stderr = process.communicate(
+            timeout=invocation.timeout_seconds + KILL_MARGIN
+        )
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        stdout, stderr = process.communicate()
+        return Attempt(
+            number,
+            "timeout",
+            True,
+            None,
+            "",
+            headless_usage.normalize(None),
+            time.monotonic() - start,
+            stderr[-4000:],
+        )
+    message, usage = headless_usage.from_stdout(stdout)
+    return _classify(
+        number, process.returncode, message, usage, time.monotonic() - start, stderr
+    )
+
+
+async def run_sdk(
+    invocation: Invocation,
+    workspace: Path,
+    *,
+    number: int = 1,
+    binary: str | None = None,
+    env: dict | None = None,
+) -> Attempt:
+    """One attempt through the Python SDK (``pip install universal-evolve[headless]``)."""
+    from headless_cli import (
+        AsyncHeadless,
+        HeadlessError,
+        HeadlessNotFoundError,
+        HeadlessProtocolError,
+        HeadlessVersionError,
+    )
+
+    prompt = (workspace / "packet.md").read_text()
+    schema = write_schema(workspace) if invocation.output_schema else None
+    kwargs = sdk_kwargs(invocation, workspace, prompt, schema_file=schema, base_env=env)
+    start = time.monotonic()
+
+    def failed(outcome, retryable, detail, code=None):
+        return Attempt(
+            number,
+            outcome,
+            retryable,
+            code,
+            "",
+            headless_usage.normalize(None),
+            time.monotonic() - start,
+            str(detail)[-4000:],
+        )
+
+    try:
+        client = AsyncHeadless(binary, env=kwargs["env"])
+        result = await client.run(invocation.agent, **kwargs)
+    except subprocess.TimeoutExpired as exc:
+        return failed("timeout", True, exc)
+    except (HeadlessNotFoundError, HeadlessVersionError, HeadlessProtocolError) as exc:
+        # The installation is wrong, which no retry fixes.
+        return failed("unavailable", False, exc)
+    except HeadlessError as exc:
+        code = exc.result.returncode or 1
+        return failed(
+            "billing_unavailable" if code == BILLING_UNAVAILABLE else "failed",
+            code != BILLING_UNAVAILABLE,
+            exc,
+            code,
+        )
+    code = result.command.returncode
+    if result.sdk is not None and getattr(result.sdk, "exit_code", 0):
+        code = code or result.sdk.exit_code
+    return _classify(
+        number,
+        code,
+        result.final_message,
+        headless_usage.normalize(result.usage),
+        time.monotonic() - start,
+        result.command.stderr,
+    )
+
+
+def attempts(run_one, limit: int) -> list[Attempt]:
+    """Retry non-zero exits, timeouts and empty answers, up to ``limit`` attempts.
+
+    ``run_one(number)`` makes one attempt. Parse failures are the caller's: they
+    are the packet's outcome and are never retried, so their rate stays visible.
+    """
+    made = []
+    for number in range(1, limit + 1):
+        attempt = run_one(number)
+        made.append(attempt)
+        if attempt.outcome == "ok" or not attempt.retryable:
+            break
+    return made

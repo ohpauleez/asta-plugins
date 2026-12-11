@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""A fake ``headless`` 0.7.0 for tests: no agent runs and nothing is billed.
+
+It parses the flags the real CLI accepts here, enforces the rules universal-evolve
+relies on (``--allow none`` and ``--output-schema`` for Claude and Codex only,
+neither with ``--docker``; ``--billing`` for Claude and Codex only, exit 78
+otherwise), and answers in the real output formats: plain text, the trailing
+``{"usage": ...}`` line, ``--print-command --json``, and SDK envelopes.
+
+Behaviour comes from the environment:
+
+- ``FAKE_HEADLESS_MODE``: respond (default), files, empty, fail, billing, hang;
+- ``FAKE_HEADLESS_SCRIPT``: a JSON list of modes, one per run, overriding the mode;
+- ``FAKE_HEADLESS_RESPONSE``: a file whose content is the final message;
+- ``FAKE_HEADLESS_LOG``: a file that gets one JSON line per invocation;
+- ``FAKE_HEADLESS_VERSION``, ``FAKE_HEADLESS_PROTOCOL``, ``FAKE_HEADLESS_CLAUDE_VERSION``,
+  ``FAKE_HEADLESS_UNAVAILABLE`` (comma-separated agents), ``FAKE_HEADLESS_DOCKER`` (0 or 1).
+"""
+
+import json
+import os
+import shlex
+import shutil
+import sys
+import time
+from pathlib import Path
+
+AGENTS = ["antigravity", "claude", "codex", "cursor", "gemini", "opencode", "pi", "acp"]
+VALUE_FLAGS = {
+    "--prompt",
+    "--prompt-file",
+    "--model",
+    "--reasoning-effort",
+    "--allow",
+    "--output-schema",
+    "--work-dir",
+    "--acp-agent",
+    "--acp-command",
+    "--billing",
+    "--timeout",
+    "--sdk-format",
+    "--docker-image",
+}
+BOOLEAN_FLAGS = {"--docker", "--usage", "--print-command", "--json", "--check", "--version"}
+VERSION = os.environ.get("FAKE_HEADLESS_VERSION", "0.7.0")
+PROTOCOL = int(os.environ.get("FAKE_HEADLESS_PROTOCOL", "1"))
+
+
+def envelope(command, data, code=0):
+    return json.dumps(
+        {"protocolVersion": PROTOCOL, "type": "result", "command": command, "exitCode": code, "data": data}
+    )
+
+
+def fail(message, code, options):
+    if options.get("--sdk-format"):
+        print(
+            json.dumps(
+                {
+                    "protocolVersion": PROTOCOL,
+                    "type": "error",
+                    "command": "invoke",
+                    "exitCode": code,
+                    "error": {"message": message},
+                }
+            )
+        )
+    sys.stderr.write(f"headless: {message}\n")
+    sys.exit(code)
+
+
+def parse(argv):
+    positional, options = [], {}
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in VALUE_FLAGS:
+            if index + 1 >= len(argv):
+                fail(f"{arg} needs a value", 2, {})
+            options[arg] = argv[index + 1]
+            index += 2
+        elif arg in BOOLEAN_FLAGS:
+            options[arg] = True
+            index += 1
+        elif arg.startswith("-"):
+            fail(f"unknown option {arg}", 2, options)
+        else:
+            positional.append(arg)
+            index += 1
+    return positional, options
+
+
+def mode():
+    script = os.environ.get("FAKE_HEADLESS_SCRIPT")
+    if script:
+        counter = Path(script + ".n")
+        n = int(counter.read_text()) if counter.exists() else 0
+        counter.write_text(str(n + 1))
+        modes = json.loads(Path(script).read_text())
+        return modes[min(n, len(modes) - 1)]
+    return os.environ.get("FAKE_HEADLESS_MODE", "respond")
+
+
+def usage(agent, options):
+    report = {
+        "agent": agent,
+        "provider": "anthropic" if agent == "claude" else "fake",
+        "model": options.get("--model") or "fake-model",
+        "inputTokens": 1200,
+        "cacheReadTokens": 300,
+        "cacheWriteTokens": 0,
+        "outputTokens": 450,
+        "reasoningOutputTokens": 50,
+        "totalTokens": 2000,
+        "usageStatus": "reported",
+        "cost": {"input": 0.003, "cacheRead": 0.0001, "cacheWrite": 0.0, "output": 0.0067, "total": 0.0098},
+        "costBasis": "api-list-price-estimate",
+        "pricingSource": "models.dev",
+        "pricingStatus": "priced",
+    }
+    if agent in {"claude", "codex"}:
+        report["billing"] = {"attempts": [{"route": "subscription"}]}
+    return report
+
+
+def main():
+    argv = sys.argv[1:]
+    log = os.environ.get("FAKE_HEADLESS_LOG")
+    stdin = "" if sys.stdin is None or sys.stdin.isatty() else None
+    positional, options = parse(argv)
+    sdk = options.get("--sdk-format")
+    if options.get("--version"):
+        print(envelope("version", {"version": VERSION}) if sdk else VERSION)
+        return
+    if positional[:1] == ["capabilities"]:
+        print(envelope("capabilities", {"cliVersion": VERSION, "protocolVersion": PROTOCOL, "agents": AGENTS}))
+        return
+    if options.get("--check"):
+        unavailable = set(filter(None, os.environ.get("FAKE_HEADLESS_UNAVAILABLE", "").split(",")))
+        agents = [
+            {
+                "agent": agent,
+                "command": agent,
+                "available": agent not in unavailable,
+                "auth": "subscription" if agent in {"claude", "codex"} else "unknown",
+                "version": os.environ.get("FAKE_HEADLESS_CLAUDE_VERSION", "2.1.300 (Claude Code)")
+                if agent == "claude"
+                else "1.0.0",
+                "model": "-",
+                "reasoningEffort": "-",
+            }
+            for agent in AGENTS
+        ]
+        docker = {
+            "command": "docker",
+            "available": os.environ.get("FAKE_HEADLESS_DOCKER", "1") == "1",
+            "version": "27.0.0",
+            "image": "headless:latest",
+            "imageAvailable": True,
+        }
+        print(envelope("check", {"agents": agents, "docker": docker}) if sdk else "ok")
+        return
+    if not positional or positional[0] not in AGENTS:
+        fail("an agent is required", 2, options)
+    agent = positional[0]
+    allow = options.get("--allow")
+    if allow not in {None, "none", "read-only", "yolo"}:
+        fail("--allow must be none, read-only or yolo", 2, options)
+    if allow == "none" and agent not in {"claude", "codex"}:
+        fail("--allow none is supported only by claude and codex", 2, options)
+    if allow == "none" and options.get("--docker"):
+        fail("--allow none cannot be used with --docker or --modal", 2, options)
+    if "--output-schema" in options:
+        if agent not in {"claude", "codex"}:
+            fail("--output-schema can only be used with one-shot claude or codex runs", 2, options)
+        if options.get("--docker"):
+            fail("--output-schema cannot be used with --docker or --modal", 2, options)
+        json.loads(Path(options["--output-schema"]).read_text())
+    if agent == "acp" and not (options.get("--acp-agent") or options.get("--acp-command")):
+        fail("acp needs --acp-agent or --acp-command", 2, options)
+    billing = options.get("--billing") or os.environ.get("HEADLESS_BILLING")
+    if "--billing" in options and agent not in {"claude", "codex"}:
+        fail("billing selection is supported only for Claude and Codex", 78, options)
+    if sdk and options.get("--json"):
+        fail("--json cannot be used with --sdk-format", 2, options)
+    if options.get("--print-command"):
+        command = shlex.join([agent, "-p", "<prompt>", *(["--model", options["--model"]] if "--model" in options else [])])
+        identity = {
+            "agent": agent,
+            "provider": "anthropic" if agent == "claude" else None,
+            "model": options.get("--model"),
+            "reasoningEffort": options.get("--reasoning-effort"),
+            "profile": None,
+            "command": command,
+        }
+        print(json.dumps(identity) if options.get("--json") else command)
+        return
+    if "--prompt-file" in options:
+        prompt = Path(options["--prompt-file"]).read_text()
+    elif "--prompt" in options:
+        prompt = options["--prompt"]
+    else:
+        prompt = stdin if stdin is not None else sys.stdin.read()
+    current = mode()
+    if log:
+        with open(log, "a") as stream:
+            stream.write(
+                json.dumps(
+                    {
+                        "argv": argv,
+                        "prompt_bytes": len(prompt.encode()),
+                        "billing": billing,
+                        "cwd": os.getcwd(),
+                        "mode": current,
+                    }
+                )
+                + "\n"
+            )
+    if current == "hang":
+        time.sleep(3600)
+    if current == "fail":
+        fail("the agent exited with status 1", 1, options)
+    if current == "billing":
+        fail("the subscription route is unavailable and paid fallback is disabled", 78, options)
+    message = ""
+    if current == "respond":
+        response = os.environ.get("FAKE_HEADLESS_RESPONSE")
+        message = Path(response).read_text() if response else "fake answer"
+    elif current == "files":
+        work = Path(options.get("--work-dir", "."))
+        for source in (work / "parent").rglob("*"):
+            if source.is_file():
+                target = work / "response/files" / source.relative_to(work / "parent")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+        (work / "response/summary.md").write_text("Fake files-mode response.\n")
+        message = "Done."
+    if sdk:
+        data = {
+            "agent": agent,
+            "provider": "fake",
+            "model": options.get("--model"),
+            "reasoningEffort": options.get("--reasoning-effort"),
+            "profile": None,
+            "finalMessage": message,
+            "nativeSessionId": None,
+        }
+        if options.get("--usage"):
+            data["usage"] = usage(agent, options)
+        print(envelope("invoke", data))
+        return
+    if message:
+        print(message)
+    if options.get("--usage"):
+        print(json.dumps({"usage": usage(agent, options)}))
+
+
+if __name__ == "__main__":
+    main()

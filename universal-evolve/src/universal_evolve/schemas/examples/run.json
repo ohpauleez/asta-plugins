@@ -1,0 +1,96 @@
+{
+  "best": "c-000001",
+  "best_verification": {
+    "attempt": "f-000002",
+    "outcome": "ranked",
+    "valid": true
+  },
+  "budgets": {
+    "cost_overshoot": 0,
+    "final_launched": 2,
+    "issued": 6,
+    "launched": 5,
+    "limits": {
+      "attempts_per_packet": 2,
+      "cost_bases": [
+        "native-reported"
+      ],
+      "cost_usd": 0,
+      "evaluations": 400,
+      "final_evaluations": 10,
+      "lease": "30m",
+      "max_active_packets": 8,
+      "proposals": 6,
+      "stagnation": 0,
+      "stop_grace": "60s",
+      "unknown_cost": "stop",
+      "wall": "24h"
+    },
+    "observed_cost": 0,
+    "reserved": 0
+  },
+  "created": "2026-12-11T19:48:15.146Z",
+  "evaluation_identity": "31ed79c5ee2fa3a887c302190a1600c62ab005209004bfd4302c6548d6021850",
+  "final_exposed": [],
+  "funnel": {
+    "abandoned": 1,
+    "admitted": 2,
+    "by_stage": {
+      "main": 5
+    },
+    "cancelled": 0,
+    "duplicate": 1,
+    "evaluator_launches": 5,
+    "final_by_kind": {
+      "verify": 2
+    },
+    "final_launches": 2,
+    "functional_duplicates": 0,
+    "improved_best": 1,
+    "injected": 1,
+    "invalid": 3,
+    "issued": 6,
+    "lease_expired": 0,
+    "notes": 1,
+    "out_of_region": 0,
+    "parse_failed": 0,
+    "proposer_attempts": null,
+    "retries": 0,
+    "seeds": 1,
+    "submissions": 5,
+    "unsafe_response": 0,
+    "valid": 2
+  },
+  "history_complete": false,
+  "history_incomplete_reasons": [
+    "Phase-0 in-session physical proposer attempts/raw responses are not captured."
+  ],
+  "id": "r-20261211-4bn2v3",
+  "import": null,
+  "integrity": "split/cooperative",
+  "limitations": [
+    "No confidentiality or host isolation; same-user candidates can forge results or read hidden data.",
+    "Detached descendants can escape process-group cleanup.",
+    "The evaluation identity does not cover installed libraries; pin them with an image or a lockfile in inputs.",
+    "Phase-0 development build; see docs/evidence.md for incomplete release gates."
+  ],
+  "pending_evaluations": 0,
+  "profiles": {
+    "evaluation": "cooperative",
+    "proposer": "cooperative"
+  },
+  "projection_seq": 88,
+  "record_level": "resumable",
+  "research_due": false,
+  "schema": "universal-evolve/run/1",
+  "stagnation": 6,
+  "status": "sealed",
+  "stop_reason": "proposals",
+  "usage": {
+    "by_status": {
+      "missing": 4
+    },
+    "cost_by_basis": {},
+    "records": 4
+  }
+}

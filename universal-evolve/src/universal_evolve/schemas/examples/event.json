@@ -1,0 +1,224 @@
+{
+  "at": "2026-12-11T19:48:15.146Z",
+  "data": {
+    "changes": {
+      "run": {
+        "set": {
+          "admissions": 0,
+          "best": null,
+          "config": {
+            "budget": {
+              "attempts_per_packet": 2,
+              "cost_bases": [
+                "native-reported"
+              ],
+              "cost_usd": 0,
+              "evaluations": 400,
+              "final_evaluations": 10,
+              "lease": "30m",
+              "max_active_packets": 8,
+              "proposals": 6,
+              "stagnation": 0,
+              "stop_grace": "60s",
+              "unknown_cost": "stop",
+              "wall": "24h"
+            },
+            "candidate": {
+              "editable": "evolve-block",
+              "kind": "file",
+              "language": "python",
+              "max_bytes": 262144,
+              "paths": [
+                "pack.py"
+              ],
+              "protected": "shared",
+              "root": "seed",
+              "seeds": []
+            },
+            "context": {
+              "files": [],
+              "notes_max_chars": 8000,
+              "visible_metrics": "all"
+            },
+            "engine": {
+              "allow_project_work_root": false,
+              "rng_seed": 7,
+              "task_dir": "/home/user/evolve/circle-packing-26",
+              "work_root": "/home/user/evolve/work"
+            },
+            "evaluate": {
+              "aggregate": "mean",
+              "env": {},
+              "execute": [
+                "python3",
+                "-I",
+                "{task}/eval/execute.py"
+              ],
+              "execute_inputs": [
+                "eval/execute.py",
+                "eval/worker.py",
+                "eval/problem.py"
+              ],
+              "infra_retries": 1,
+              "inputs": [
+                "eval/*.py"
+              ],
+              "limits": {
+                "artifacts_bytes": 16777216,
+                "cpu_seconds": 120,
+                "disk_mb": 1024,
+                "file_bytes": 1073741824,
+                "memory_mb": 4096,
+                "open_files": 1024,
+                "output_bytes": 1048576,
+                "result_bytes": 1048576
+              },
+              "network": false,
+              "repeats": 1,
+              "score": [
+                "python3",
+                "-I",
+                "{task}/eval/score.py"
+              ],
+              "score_timeout": "60s",
+              "stages": [
+                "main"
+              ],
+              "thresholds": {},
+              "timeout": "60s",
+              "workers": 4
+            },
+            "evaluation": {
+              "claim_ttl": "60s",
+              "cleanup": "process-group",
+              "environment": {
+                "HOME": "/home/user",
+                "LANG": "C.UTF-8",
+                "PATH": "/home/user/.local/bin:/home/user/.local/bin:/home/user/.opam/default/bin:/home/user/bin:/home/user/code/bin:/home/user/.local/bin:/home/user/bin/go/bin:/home/user/.cargo/bin:/home/user/.elan/bin:/home/user/.wasmtime/bin:/home/user/.npm-packages/bin:/home/user/.cabal/bin:/home/user/.smackage/bin:/snap/bin:/home/user/.opam/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/X11R6/bin"
+              },
+              "pass_env": [],
+              "profile": "cooperative"
+            },
+            "final": {
+              "aggregate": "mean",
+              "dataset_version": "exact-rational-1e-12-v1",
+              "dir": "final",
+              "env": {},
+              "execute": [
+                "python3",
+                "-I",
+                "{task}/eval/execute.py"
+              ],
+              "execute_inputs": [
+                "eval/execute.py",
+                "eval/worker.py",
+                "eval/problem.py"
+              ],
+              "infra_retries": 1,
+              "inputs": [
+                "eval/*.py"
+              ],
+              "kind": "verify",
+              "limits": {
+                "artifacts_bytes": 16777216,
+                "cpu_seconds": 120,
+                "disk_mb": 1024,
+                "file_bytes": 1073741824,
+                "memory_mb": 4096,
+                "open_files": 1024,
+                "output_bytes": 1048576,
+                "result_bytes": 1048576
+              },
+              "network": false,
+              "repeats": 1,
+              "score": [
+                "python3",
+                "-I",
+                "{task}/eval/score.py"
+              ],
+              "score_timeout": "60s",
+              "stages": [
+                "main"
+              ],
+              "thresholds": {},
+              "timeout": "60s"
+            },
+            "proposer": {
+              "kind": "in-session",
+              "max_prompt_bytes": 120000,
+              "mode": "files",
+              "profile": "cooperative"
+            },
+            "schema": "universal-evolve/run-config/1",
+            "search": {
+              "alpha": 1.0,
+              "epsilon": 0.1,
+              "feedback_max_chars": 4000,
+              "front_capacity": 64,
+              "front_inspirations": true,
+              "inspirations": 3,
+              "island_capacity": 20,
+              "islands": 3,
+              "migration_interval": 25,
+              "operators": {
+                "crossover": 0.1,
+                "diff": 0.55,
+                "fix": 0.1,
+                "rewrite": 0.25
+              },
+              "outside_edits": "restore",
+              "repair_attempts": 2,
+              "repair_pool_size": 10,
+              "selection": "scalar"
+            },
+            "task": {
+              "description": "task.md",
+              "name": "circle-packing-26",
+              "objective": "maximize",
+              "tags": [
+                "constructive",
+                "geometry"
+              ]
+            }
+          },
+          "evaluation_identity": "31ed79c5ee2fa3a887c302190a1600c62ab005209004bfd4302c6548d6021850",
+          "expected_seeds": 1,
+          "final_exposed": [],
+          "final_launched": 0,
+          "id": "r-20261211-4bn2v3",
+          "integrity": "split/cooperative",
+          "islands": {
+            "0": [],
+            "1": [],
+            "2": []
+          },
+          "issued": 0,
+          "launched": 0,
+          "limitations": [
+            "No confidentiality or host isolation; same-user candidates can forge results or read hidden data.",
+            "Detached descendants can escape process-group cleanup.",
+            "The evaluation identity does not cover installed libraries; pin them with an image or a lockfile in inputs.",
+            "Phase-0 development build; see docs/evidence.md for incomplete release gates."
+          ],
+          "observed_cost": 0,
+          "profiles": {
+            "evaluation": "cooperative",
+            "proposer": "cooperative"
+          },
+          "rng_seed": 7,
+          "sequences": {},
+          "stagnation": 0,
+          "started": "2026-12-11T19:48:15.146Z",
+          "started_epoch": 1797018495.146057,
+          "status": "created",
+          "task_dir": "/home/user/evolve/circle-packing-26",
+          "work_root": "/home/user/evolve/work"
+        }
+      }
+    },
+    "version": "0.1.0.dev0"
+  },
+  "schema": "universal-evolve/event/1",
+  "seq": 1,
+  "type": "run_started"
+}
