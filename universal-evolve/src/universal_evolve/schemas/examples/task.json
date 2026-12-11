@@ -1,0 +1,71 @@
+{
+  "budget": {
+    "evaluations": 400,
+    "final_evaluations": 10,
+    "proposals": 100
+  },
+  "candidate": {
+    "editable": "evolve-block",
+    "kind": "file",
+    "language": "python",
+    "paths": [
+      "pack.py"
+    ],
+    "root": "seed"
+  },
+  "evaluate": {
+    "execute": [
+      "python3",
+      "-I",
+      "{task}/eval/execute.py"
+    ],
+    "execute_inputs": [
+      "eval/execute.py",
+      "eval/worker.py",
+      "eval/problem.py"
+    ],
+    "inputs": [
+      "eval/*.py"
+    ],
+    "repeats": 1,
+    "score": [
+      "python3",
+      "-I",
+      "{task}/eval/score.py"
+    ],
+    "timeout": "60s"
+  },
+  "final": {
+    "dataset_version": "exact-rational-1e-12-v1",
+    "dir": "final",
+    "execute": [
+      "python3",
+      "-I",
+      "{task}/eval/execute.py"
+    ],
+    "execute_inputs": [
+      "eval/execute.py",
+      "eval/worker.py",
+      "eval/problem.py"
+    ],
+    "inputs": [
+      "eval/*.py"
+    ],
+    "kind": "verify",
+    "score": [
+      "python3",
+      "-I",
+      "{task}/eval/score.py"
+    ]
+  },
+  "schema": "universal-evolve/task/1",
+  "task": {
+    "description": "task.md",
+    "name": "circle-packing-26",
+    "objective": "maximize",
+    "tags": [
+      "constructive",
+      "geometry"
+    ]
+  }
+}

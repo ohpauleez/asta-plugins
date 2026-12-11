@@ -1,0 +1,141 @@
+# universal-evolve
+
+`universal-evolve` is an evolutionary search engine for programs, algorithms and prompts, in the style of
+AlphaEvolve. You supply a task: candidate files and an evaluator that scores them. The engine decides what to
+change next and hands that work to a proposer (an agent, a subagent or a script) as a *packet*. It then evaluates
+whatever comes back and keeps an archive of the best candidates.
+
+Three rules shape everything else:
+
+- **Only the engine scores.** Proposers return files, never numbers. Every ranked score comes from an evaluator
+  launch the engine ran itself, under one fixed *evaluation identity* (the evaluator's code, data, settings,
+  environment and executables).
+- **Budgets are spent permanently.** Issuing a packet uses one proposal, even if it later expires or comes back
+  malformed. Every evaluator launch counts against the evaluation budget.
+- **The record can be audited.** SQLite holds the authoritative state. The open record (`run.json`, the JSONL
+  files and `best/`) can be rebuilt from it at any time.
+
+The package is independent of Asta: it needs only Python 3.11 or later, Click and jsonschema, and no provider
+credentials. It lives in `asta-plugins/universal-evolve/` until its first release, then moves to its own
+repository.
+
+## Status
+
+**This is a Phase 0 development build: not released, and not security-certified.**
+
+What works:
+
+- task scaffolds (`python-function`, `external` in C, Rust, Go or Java, `model-discovery`, `prompt`) and validation,
+  including the hostile-candidate suite (`validate --adversarial`);
+- five example tasks from plan §17.1 in [examples/](examples/README.md), each with negative controls and traps;
+- seeds, the ask/tell loop, injected candidates and research notes, and a deterministic mock proposer;
+- cooperative and contained evaluation (bubblewrap and Podman tested; Docker built but untested);
+- verification, sealing, finalization and forks;
+- reports (with a best-so-far curve and an optional plot) and the open record;
+- a Headless support library (capability matrix, preflight, option mapping, billing, usage and retries), tested
+  against a fake `headless` binary and the real Python SDK.
+
+What does not exist yet:
+
+- unattended proposers (`run`, and the Headless and command proposers that use the library);
+- export to and import from OpenEvolve and ShinkaEvolve, and the OpenEvolve bridge;
+- multi-objective execution;
+- the Asta passthrough and skills;
+- the benchmarks.
+
+Configuration keys for these later features are already in the schemas, but recognizing a key is not support: the
+engine rejects anything it cannot execute.
+
+The defects found by the review of 2026-12-11 have been fixed (plan revision 4). [docs/evidence.md](docs/evidence.md)
+records what has been tested, and what still blocks a release.
+
+## Quick start
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+.venv/bin/universal-evolve --version
+
+ue=.venv/bin/universal-evolve
+$ue init ~/tmp/evolve-demo/task                       # a small synthetic task
+$ue validate ~/tmp/evolve-demo/task --negative ~/tmp/evolve-demo/task/negative
+$ue start ~/tmp/evolve-demo/task --run ~/tmp/evolve-demo/run --work-root ~/tmp/evolve-work
+$ue ask ~/tmp/evolve-demo/run                          # prints the packet ID and its workspace
+# Read <workspace>/packet.md, edit <workspace>/response/files/solution.py, then:
+$ue tell ~/tmp/evolve-demo/run p-000001
+$ue status ~/tmp/evolve-demo/run --brief
+$ue stop ~/tmp/evolve-demo/run --wait
+$ue finalize ~/tmp/evolve-demo/run                     # seals the run, then runs the held-out check
+$ue report ~/tmp/evolve-demo/run
+```
+
+Proposer workspaces must live outside any project tree. A `--work-root` under `/tmp` or `~/tmp` is fine. Without
+it, the engine uses `$XDG_CACHE_HOME/universal-evolve/work`.
+
+## How a run works
+
+1. **`start`** freezes the task and the launch environment, evaluates every seed candidate, and records the
+   evaluation identity.
+2. **`ask`** chooses a parent from the archive, plus inspirations and an operator (`diff`, `rewrite`, `crossover`
+   or `fix`). It writes a packet workspace and leases it to the caller.
+3. The proposer writes complete candidate files into `response/files/`, or replies with a message.
+4. **`tell`** reads the response safely, restores any edits outside the editable regions, and checks for
+   duplicates. It then evaluates the candidate through every stage and repeat, and commits exactly one outcome.
+5. Ranked candidates compete for places on islands. The best one is published under `best/`.
+6. **When a limit is reached**, the run *drains*: it issues nothing new, but outstanding proposals and evaluations
+   finish normally. Only `stop` (or an evaluator change, or the cost threshold) cancels work in progress.
+7. **`finalize`** seals the run and then runs the held-out evaluator. A task whose final check is `verify` can
+   instead run `verify` at any time; verification never seals and never changes the ranking.
+
+`note add` and `inject` bring research context into a run: notes are shown to later packets, and injected
+candidates are scored like any other. Both are recorded and hashed.
+
+## Trust
+
+The engine has two trust profiles, and every claim it makes names the profile it holds under.
+
+- **Cooperative** (the default):
+  - evaluators and candidate code run as your user;
+  - they get a minimal environment (`PATH`, `HOME`, `LANG`, frozen at `start`), so your API keys and tokens are not
+    passed to candidate code unless you list them in `evaluation.pass_env`;
+  - there is **no confidentiality and no host isolation**: candidate code can read your files and held-out data,
+    and can forge evaluator results;
+  - processes that detach from their process group can outlive a timeout.
+
+  Use it only with code you would run yourself.
+- **Contained** (`--evaluation-profile contained`):
+  - launches run under bubblewrap 0.9.0 or later, or Podman or Docker with an image pinned by digest;
+  - only the declared inputs are mounted, and there is no network;
+  - if containment is unavailable, `start` fails; it never falls back to cooperative;
+  - without a systemd scope, bubblewrap does not limit total memory or process count.
+
+`validate --adversarial --profile contained` runs six canned attacks against a task and reports which were blocked.
+The attacks reach Python candidates on import, and C, Rust, Go and Java candidates from their entry point. In-session
+proposers (subagents) are always cooperative. A packet's instructions are not a security boundary.
+
+## Development
+
+```sh
+.venv/bin/pip install -e '.[dev,headless,plot,examples]'
+.venv/bin/python -m pytest            # about 250 tests; UE_MODEL_HISTORIES=300 makes it faster
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
+python3 scripts/snapshot-spec.py --check   # docs/spec.md must match the plan
+python3 scripts/sync-examples.py --check   # the examples' harness copies must match the package
+python3 scripts/golden-examples.py         # regenerate the example document of every schema kind
+python3 scripts/check-model.py --download  # TLC, small configuration; --full for the plan's bounds
+```
+
+Tests that need a runtime skip when it is missing: bubblewrap, Podman with the pinned images, `rustc`, NumPy and
+SciPy. A skipped test is never containment evidence. Podman tests keep their files in `.scratch/`, because a Podman
+service may not see this process's `/tmp`.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/integration.md](docs/integration.md) | Writing tasks and evaluators, driving a search, reading results |
+| [docs/cli.md](docs/cli.md) | Command reference and exit codes |
+| [docs/spec.md](docs/spec.md) | The normative formats and protocols (generated from the plan; the target, not a status report) |
+| [docs/evidence.md](docs/evidence.md) | What has been tested, and the remaining release blockers |
+| [examples/README.md](examples/README.md) | The example tasks, their controls and their limits |
+| [tla/README.md](tla/README.md) | The TLA+ model of the run protocol |

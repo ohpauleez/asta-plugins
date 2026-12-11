@@ -1,0 +1,50 @@
+schema = "universal-evolve/task/1"
+
+[task]
+name = "kernel-speed"
+description = "task.md"
+objective = "minimize"
+tags = ["performance", "rust"]
+
+[candidate]
+kind = "file"
+root = "seed"
+paths = ["src/lib.rs"]
+language = "rust"
+editable = "evolve-block"
+
+# Offline release build with a pinned rustc (the image), contained, no network.
+# Without Podman or Docker, run it with --evaluation-profile cooperative and the
+# host's rustc; the timing then reflects the host toolchain.
+[evaluate]
+execute = ["sh", "{task}/eval/execute.sh"]
+score = ["python3", "-I", "{task}/eval/score.py"]
+inputs = ["eval/execute.sh", "eval/harness.rs", "eval/score.py"]
+execute_inputs = ["eval/execute.sh", "eval/harness.rs"]
+timeout = "120s"
+repeats = 3
+aggregate = "median"
+env = { UE_REGIME = "development" }
+limits = { memory_mb = 8192 }
+
+[evaluate.container]
+image = "docker.io/library/rust:1.94-slim@sha256:c6a474d7164ea2455e09b60a759b1edca38db7373c5689c1dae31780de4e71ac"
+
+[final]
+dir = "final"
+kind = "heldout"
+dataset_version = "sizes-16-4k-1m-v1"
+execute = ["sh", "{task}/eval/execute.sh"]
+score = ["python3", "-I", "{task}/eval/score.py"]
+inputs = ["eval/execute.sh", "eval/harness.rs", "eval/score.py"]
+execute_inputs = ["eval/execute.sh", "eval/harness.rs"]
+env = { UE_REGIME = "final" }
+
+[evaluation]
+profile = "contained"
+runtime = "podman"
+
+[budget]
+proposals = 100
+evaluations = 400
+final_evaluations = 10

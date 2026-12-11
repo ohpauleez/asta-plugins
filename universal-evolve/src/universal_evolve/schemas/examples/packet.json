@@ -1,0 +1,30 @@
+{
+  "artifacts": [],
+  "created": "2026-12-11T19:48:15.326Z",
+  "id": "p-000001",
+  "inspirations": [],
+  "instructions": {
+    "id": "diff/1",
+    "text": "Make small, targeted improvements inside the parent's editable regions."
+  },
+  "island": 0,
+  "lease_expires": "2026-12-11T20:18:15.326Z",
+  "limits": {
+    "max_bytes": 262144,
+    "max_summary_chars": 4000
+  },
+  "notes": [],
+  "operator": "diff",
+  "primary_parent": {
+    "id": "c-000001",
+    "metrics": {
+      "min_gap": 1.9999999711917127e-09,
+      "min_radius": 0.08333333233333333
+    }
+  },
+  "render": "workspace",
+  "response_mode": "files",
+  "run_id": "r-20261211-4bn2v3",
+  "schema": "universal-evolve/packet/1",
+  "self_check": false
+}

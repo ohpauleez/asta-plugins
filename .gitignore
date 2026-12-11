@@ -30,3 +30,5 @@ skills-lock.json
 ci-tools/node_modules/
 integrations/opencode/node_modules/
 integrations/opencode/dist/
+
+references/

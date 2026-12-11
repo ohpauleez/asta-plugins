@@ -1,0 +1,31 @@
+{
+  "checks": [
+    {
+      "kind": "seed",
+      "passed": true,
+      "repeat": 0,
+      "seed": 0
+    },
+    {
+      "kind": "negative",
+      "label": "/home/user/evolve/circle-packing-26/negatives/overlapping",
+      "passed": true
+    },
+    {
+      "kind": "trap",
+      "label": "nan-radius",
+      "passed": true
+    },
+    {
+      "cpu_seconds": 120,
+      "kind": "final_configuration",
+      "passed": true
+    }
+  ],
+  "determinism_spread": 0.0,
+  "launches": 3,
+  "passed": true,
+  "profile": "cooperative",
+  "schema": "universal-evolve/validation/1",
+  "seconds": 0.47935158503241837
+}

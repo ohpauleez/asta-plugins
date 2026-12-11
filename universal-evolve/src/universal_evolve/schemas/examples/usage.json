@@ -1,0 +1,43 @@
+{
+  "billing_attempts": 1,
+  "cache_read_tokens": 12000,
+  "cache_write_tokens": 0,
+  "cost": 0.0869,
+  "cost_basis": "api-list-price-estimate",
+  "input_tokens": 18234,
+  "model": "claude-opus-4-5",
+  "output_tokens": 2311,
+  "provider": "anthropic",
+  "raw": {
+    "agent": "claude",
+    "billing": {
+      "attempts": [
+        {
+          "route": "subscription"
+        }
+      ]
+    },
+    "cacheReadTokens": 12000,
+    "cacheWriteTokens": 0,
+    "cost": {
+      "cacheRead": 0.0018,
+      "cacheWrite": 0,
+      "input": 0.0273,
+      "output": 0.0578,
+      "total": 0.0869
+    },
+    "costBasis": "api-list-price-estimate",
+    "inputTokens": 18234,
+    "model": "claude-opus-4-5",
+    "outputTokens": 2311,
+    "pricingSource": "models.dev",
+    "pricingStatus": "priced",
+    "provider": "anthropic",
+    "reasoningOutputTokens": 512,
+    "totalTokens": 33057,
+    "usageStatus": "reported"
+  },
+  "reasoning_tokens": 512,
+  "schema": "universal-evolve/usage/1",
+  "usage_status": "reported"
+}

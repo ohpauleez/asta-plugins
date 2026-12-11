@@ -1,0 +1,207 @@
+{
+  "admitted_island": true,
+  "attempts": [],
+  "created": "2026-12-11T19:48:15.146Z",
+  "diff": {
+    "added": 13,
+    "files": 1,
+    "removed": 0,
+    "unit": "lines"
+  },
+  "duplicate_of": null,
+  "eval_launches": 1,
+  "eval_seconds": 0.15732800890691578,
+  "feedback": "Feasible. Sum of radii 2.166666641; smallest gap 2e-09.",
+  "fingerprint": "6dad84d1b484f5a43a398823133c7944",
+  "fitness": 2.1666666406666666,
+  "functional_duplicate_of": null,
+  "gates": {
+    "feasible": true
+  },
+  "generation": 0,
+  "id": "c-000001",
+  "identity": "2369fe479ba7f1d8db0360431bf8fa59edfb6eee053d69ac16efcfe7bd173916",
+  "ignored_files": [],
+  "improved_best": true,
+  "instances": [
+    {
+      "id": "0",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "1",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "2",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "3",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "4",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "5",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "6",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "7",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "8",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "9",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "10",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "11",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "12",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "13",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "14",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "15",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "16",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "17",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "18",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "19",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "20",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "21",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "22",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "23",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "24",
+      "score": 0.08333333233333333,
+      "valid": true
+    },
+    {
+      "id": "25",
+      "score": 0.08333333233333333,
+      "valid": true
+    }
+  ],
+  "island": 0,
+  "metrics": {
+    "min_gap": 1.9999999711917127e-09,
+    "min_radius": 0.08333333233333333
+  },
+  "operator": "seed",
+  "origin": "seed",
+  "outcome": "admitted",
+  "outcome_reason": null,
+  "packet": null,
+  "parents": [],
+  "private": {},
+  "proposer": {
+    "agent": null,
+    "effort": null,
+    "harness_version": null,
+    "kind": "in-session",
+    "mode": null,
+    "model": null,
+    "profile": "cooperative"
+  },
+  "repaired": true,
+  "restored_outside_regions": false,
+  "schema": "universal-evolve/candidate/1",
+  "score": 2.1666666406666666,
+  "screened_at": null,
+  "seq": 87,
+  "seq_created": 3,
+  "stages": [
+    {
+      "launches": [
+        "l-000001"
+      ],
+      "score": 2.1666666406666666,
+      "stage": "main",
+      "valid": true
+    }
+  ],
+  "summary": "",
+  "usage": null,
+  "valid": true,
+  "verified": {
+    "attempt": "f-000002",
+    "fitness": 2.166666640658,
+    "outcome": "ranked",
+    "outcome_reason": null,
+    "score": 2.166666640658,
+    "valid": true
+  }
+}
