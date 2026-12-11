@@ -33,12 +33,14 @@ What works:
 - verification, sealing, finalization and forks;
 - reports (with a best-so-far curve and an optional plot) and the open record;
 - a Headless support library (capability matrix, preflight, option mapping, billing, usage and retries), tested
-  against a fake `headless` binary and the real Python SDK.
+  against a fake `headless` binary and the real Python SDK;
+- export to OpenEvolve (pinned commit `e833158b`), a bridge that answers OpenEvolve's prompts through Headless, and
+  import of the result as a run record that can be finalized.
 
 What does not exist yet:
 
 - unattended proposers (`run`, and the Headless and command proposers that use the library);
-- export to and import from OpenEvolve and ShinkaEvolve, and the OpenEvolve bridge;
+- export to and import from ShinkaEvolve, and its Headless shim;
 - multi-objective execution;
 - the Asta passthrough and skills;
 - the benchmarks.
@@ -117,16 +119,20 @@ proposers (subagents) are always cooperative. A packet's instructions are not a 
 
 ```sh
 .venv/bin/pip install -e '.[dev,headless,plot,examples]'
+.venv/bin/pip install ../references/openevolve   # OpenEvolve at the pinned commit, for tests/compat
 .venv/bin/python -m pytest            # about 250 tests; UE_MODEL_HISTORIES=300 makes it faster
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 python3 scripts/snapshot-spec.py --check   # docs/spec.md must match the plan
 python3 scripts/sync-examples.py --check   # the examples' harness copies must match the package
 python3 scripts/golden-examples.py         # regenerate the example document of every schema kind
+python3 scripts/native-headless-run.py --help   # a native run driven by a Headless agent (experiments only)
+python3 scripts/compare-runs.py --help     # compare runs of one task from their records
 python3 scripts/check-model.py --download  # TLC, small configuration; --full for the plan's bounds
 ```
 
 Tests that need a runtime skip when it is missing: bubblewrap, Podman with the pinned images, `rustc`, NumPy and
-SciPy. A skipped test is never containment evidence. Podman tests keep their files in `.scratch/`, because a Podman
+SciPy, and OpenEvolve (`tests/compat`; the CI `compat` job sets `UE_REQUIRE_COMPAT=1`, so there it fails instead).
+A skipped test is never containment evidence. Podman tests keep their files in `.scratch/`, because a Podman
 service may not see this process's `/tmp`.
 
 ## Documentation
@@ -138,4 +144,5 @@ service may not see this process's `/tmp`.
 | [docs/spec.md](docs/spec.md) | The normative formats and protocols (generated from the plan; the target, not a status report) |
 | [docs/evidence.md](docs/evidence.md) | What has been tested, and the remaining release blockers |
 | [examples/README.md](examples/README.md) | The example tasks, their controls and their limits |
+| [docs/openevolve-comparison.md](docs/openevolve-comparison.md) | The Phase 1.5 live smoke, and a first comparison with OpenEvolve |
 | [tla/README.md](tla/README.md) | The TLA+ model of the run protocol |

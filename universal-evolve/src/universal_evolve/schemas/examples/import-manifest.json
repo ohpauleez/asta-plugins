@@ -1,10 +1,18 @@
 {
+  "bridge_requests": 2,
+  "bridge_requests_unjoined": 0,
   "engine": "openevolve",
-  "engine_version": "0.2.18",
+  "engine_commit": "e833158b1732a8cbad19eb1893212495ef9ff194",
+  "engine_version": "0.4.1",
+  "evaluation_mismatches": [],
   "history_complete": true,
+  "history_incomplete_reasons": [],
   "id_map": {
-    "5f0c2c1e-7d2b-4c34-9a55-0a9b1c3e8f10": "c-000002"
+    "05945b7a-6d2a-4e94-9ad4-8888a600b679": "c-000001",
+    "614635ab-fce7-4901-9afd-8dfbfdd1d085": "c-000002"
   },
+  "imported": "2026-12-11T21:00:00.000Z",
+  "iterations": 2,
   "schema": "universal-evolve/import-manifest/1",
   "unresolved_parents": []
 }

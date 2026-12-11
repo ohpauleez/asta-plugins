@@ -133,3 +133,28 @@ def test_median_of_large_finite_values_stays_finite():
     from universal_evolve.evaluation import aggregate
 
     assert aggregate([1e308, 1e308], "median", "maximize") == 1e308
+
+
+def test_a_linked_interpreter_is_a_different_identity(tmp_path):
+    """A virtual environment's python3 links to the system one but imports other libraries."""
+    import os
+    import shutil
+
+    from universal_evolve import evaluation, templates
+    from universal_evolve.config import load
+
+    templates.init(tmp_path / "task")
+    root, config = load(tmp_path / "task")
+    linked = tmp_path / "venv-bin"
+    linked.mkdir()
+    (linked / "python3").symlink_to(shutil.which("python3"))
+    plain = {**config["evaluation"], "environment": {"PATH": os.environ["PATH"]}}
+    through_link = {
+        **config["evaluation"],
+        "environment": {"PATH": f"{linked}:{os.environ['PATH']}"},
+    }
+    first = evaluation.evaluation_identity({**config, "evaluation": plain}, root)
+    second = evaluation.evaluation_identity(
+        {**config, "evaluation": through_link}, root
+    )
+    assert first != second

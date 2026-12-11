@@ -12,6 +12,7 @@ Behaviour comes from the environment:
 - ``FAKE_HEADLESS_MODE``: respond (default), files, empty, fail, billing, hang;
 - ``FAKE_HEADLESS_SCRIPT``: a JSON list of modes, one per run, overriding the mode;
 - ``FAKE_HEADLESS_RESPONSE``: a file whose content is the final message;
+- ``FAKE_HEADLESS_RESPONSES``: a JSON list of final messages, used in turn;
 - ``FAKE_HEADLESS_LOG``: a file that gets one JSON line per invocation;
 - ``FAKE_HEADLESS_VERSION``, ``FAKE_HEADLESS_PROTOCOL``, ``FAKE_HEADLESS_CLAUDE_VERSION``,
   ``FAKE_HEADLESS_UNAVAILABLE`` (comma-separated agents), ``FAKE_HEADLESS_DOCKER`` (0 or 1).
@@ -212,6 +213,14 @@ def main():
                         "billing": billing,
                         "cwd": os.getcwd(),
                         "mode": current,
+                        "work_dir_files": sorted(
+                            p.name for p in Path(options.get("--work-dir", ".")).iterdir()
+                        ),
+                        "inherited": sorted(
+                            name
+                            for name in ("OPENCODE", "OPENCODE_SESSION_ID", "CLAUDECODE")
+                            if name in os.environ
+                        ),
                     }
                 )
                 + "\n"
@@ -225,7 +234,15 @@ def main():
     message = ""
     if current == "respond":
         response = os.environ.get("FAKE_HEADLESS_RESPONSE")
-        message = Path(response).read_text() if response else "fake answer"
+        responses = os.environ.get("FAKE_HEADLESS_RESPONSES")
+        if responses:
+            counter = Path(responses + ".n")
+            n = int(counter.read_text()) if counter.exists() else 0
+            counter.write_text(str(n + 1))
+            answers = json.loads(Path(responses).read_text())
+            message = answers[n % len(answers)]
+        else:
+            message = Path(response).read_text() if response else "fake answer"
     elif current == "files":
         work = Path(options.get("--work-dir", "."))
         for source in (work / "parent").rglob("*"):

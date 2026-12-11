@@ -2,10 +2,11 @@
 """Regenerate the golden example of every schema kind (Phase 0.1).
 
 Most examples come from a real run: ``circle-packing-26`` driven by the mock
-proposer, then verified and sealed. Phase 1 kinds (export and import
-manifests) and inputs no run writes are written by hand here. Host paths become
-``/home/user/...``. ``tests/test_schemas.py`` checks that every kind has an
-example and that each validates.
+proposer, then verified and sealed, and the export manifest from a real export.
+The import manifest (an import needs an OpenEvolve run) and inputs no run writes
+are written by hand here. Host paths become ``/home/user/...``.
+``tests/test_schemas.py`` checks that every kind has an example and that each
+validates.
 """
 
 import json
@@ -19,6 +20,7 @@ from click.testing import CliRunner
 
 from universal_evolve import engine, finalize, headless_usage, schemas, validation
 from universal_evolve.cli import cli
+from universal_evolve.compat import openevolve as exporter
 from universal_evolve.formats import loads
 from universal_evolve.proposers.mock import MockProposer, drive
 from universal_evolve.recovery import open_run
@@ -83,6 +85,8 @@ def main():
         launch = sorted((run / "launches").iterdir())[0]
         examples["result"] = loads((launch / "result.json").read_bytes())
         store.close()
+        exporter.export(task, work / "export")
+        examples["export-manifest"] = loads((work / "export/export.json").read_bytes())
     finally:
         shutil.rmtree(work, ignore_errors=True)
     examples["proposer-config"] = {
@@ -143,23 +147,23 @@ def main():
             "billing": {"attempts": [{"route": "subscription"}]},
         }
     )
-    examples["export-manifest"] = {
-        "schema": "universal-evolve/export-manifest/1",
-        "engine": "openevolve",
-        "engine_version": "0.2.18",
-        "capabilities": {"multi_objective": False, "products": False, "notes": True},
-        "fidelity": [
-            "stages are exported as cascade thresholds",
-            "notes are inlined into the system message",
-        ],
-    }
     examples["import-manifest"] = {
         "schema": "universal-evolve/import-manifest/1",
         "engine": "openevolve",
-        "engine_version": "0.2.18",
-        "id_map": {"5f0c2c1e-7d2b-4c34-9a55-0a9b1c3e8f10": "c-000002"},
+        "engine_version": "0.4.1",
+        "engine_commit": "e833158b1732a8cbad19eb1893212495ef9ff194",
+        "id_map": {
+            "05945b7a-6d2a-4e94-9ad4-8888a600b679": "c-000001",
+            "614635ab-fce7-4901-9afd-8dfbfdd1d085": "c-000002",
+        },
         "unresolved_parents": [],
         "history_complete": True,
+        "history_incomplete_reasons": [],
+        "evaluation_mismatches": [],
+        "bridge_requests": 2,
+        "bridge_requests_unjoined": 0,
+        "iterations": 2,
+        "imported": "2026-12-11T21:00:00.000Z",
     }
     output = CliRunner().invoke(cli, ["doctor"]).output
     examples["doctor"] = json.loads(output)
@@ -169,7 +173,11 @@ def main():
     OUT.mkdir(exist_ok=True)
     for kind, value in sorted(examples.items()):
         text = json.dumps(value, indent=2, sort_keys=True) + "\n"
-        text = text.replace(str(work), HOME + "/evolve").replace(str(Path.home()), HOME)
+        text = (
+            text.replace(str(work), HOME + "/evolve")
+            .replace(sys.executable, "/usr/bin/python3")
+            .replace(str(Path.home()), HOME)
+        )
         schemas.validate(kind, json.loads(text))
         (OUT / f"{kind}.json").write_text(text)
     print(f"wrote {len(examples)} examples to {OUT.relative_to(ROOT)}")

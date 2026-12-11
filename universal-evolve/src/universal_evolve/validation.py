@@ -3,14 +3,42 @@ import time
 from pathlib import Path
 
 from . import config as configuration
-from . import evaluation
+from . import evaluation, responses
 from .errors import EvolveError
-from .formats import atomic_write, dumps, read_tree, run_id
+from .formats import atomic_write, dumps, identity, read_tree, run_id
+
+
+def protected(root: Path, config: dict, files: dict) -> tuple[dict, bool]:
+    """Apply the task's protected-region rule against the primary seed, as ``tell`` does.
+
+    Returns the files to evaluate and whether anything was restored; raises
+    ``EvolveError`` (``out_of_region``) when ``search.outside_edits = "reject"``.
+    """
+    seed = read_tree(
+        root / config["candidate"]["root"],
+        config["candidate"]["paths"],
+        config["candidate"]["max_bytes"],
+    )[0]
+    return responses.apply(seed, dict(files), config)
 
 
 def eval_once(
-    task, candidate, destination: Path, *, overrides=(), max_launches=1000, counter=None
+    task,
+    candidate,
+    destination: Path,
+    *,
+    overrides=(),
+    max_launches=1000,
+    counter=None,
+    protect=False,
+    expect_identity=None,
 ):
+    """The full development plan for one candidate, without a run.
+
+    With ``protect``, edits outside the editable regions are restored (or the
+    candidate is rejected) as for a proposal. With ``expect_identity``, a changed
+    evaluator refuses with exit 6 instead of scoring under a different identity.
+    """
     root, config = configuration.load(task, overrides)
     evaluation.preflight(config)
     files = read_tree(
@@ -21,6 +49,34 @@ def eval_once(
         raise EvolveError("evaluation_output_not_empty")
     cache = evaluation.DictCache()
     baseline = evaluation.evaluation_identity(config, root, cache=cache)
+    if expect_identity is not None and baseline != expect_identity:
+        raise EvolveError("evaluation_identity_changed", 6)
+    restored = False
+    if protect:
+        try:
+            files, restored = protected(root, config, files)
+        except EvolveError as exc:
+            result = {
+                "schema": "universal-evolve/evaluation/1",
+                "outcome": "out_of_region",
+                "outcome_reason": exc.reason,
+                "valid": False,
+                "score": None,
+                "fitness": None,
+                "metrics": {},
+                "private": {},
+                "gates": {},
+                "feedback": "Edits outside the editable regions are not allowed.",
+                "instances": None,
+                "stages": [],
+                "eval_launches": 0,
+                "eval_seconds": 0,
+                "evaluation_identity": baseline,
+                "candidate_identity": identity(files),
+                "restored": False,
+            }
+            atomic_write(destination / "evaluation.json", dumps(result) + "\n")
+            return result
     count = counter if counter is not None else [0]
     rid = run_id()
 
@@ -48,6 +104,8 @@ def eval_once(
     result.update(
         schema="universal-evolve/evaluation/1",
         evaluation_identity=baseline,
+        candidate_identity=identity(files),
+        restored=restored,
         integrity=("split" if "execute" in config["evaluate"] else "single")
         + "/"
         + config["evaluation"]["profile"],

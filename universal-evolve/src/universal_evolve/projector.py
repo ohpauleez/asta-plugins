@@ -105,14 +105,18 @@ def run_record(state: dict, seq: int):
         "integrity": run["integrity"],
         "profiles": run["profiles"],
         "limitations": run["limitations"],
-        "record_level": "resumable",
-        "history_complete": not external_proposals,
-        "history_incomplete_reasons": [
+        "record_level": run.get("record_level", "resumable"),
+        "history_complete": run["history_complete"]
+        if "history_complete" in run
+        else not external_proposals,
+        "history_incomplete_reasons": run["history_incomplete_reasons"]
+        if "history_incomplete_reasons" in run
+        else [
             "Phase-0 in-session physical proposer attempts/raw responses are not captured."
         ]
         if external_proposals
         else [],
-        "import": None,
+        "import": run.get("import"),
         "final_exposed": run.get("final_exposed", []),
         "budgets": {
             "limits": budget,

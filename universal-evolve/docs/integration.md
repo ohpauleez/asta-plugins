@@ -407,12 +407,79 @@ ranking.
 
 ---
 
-## 5. Proposer libraries
+## 5. Run a task in OpenEvolve
 
-Nothing in this section is a command yet. The `run` loop, the Headless proposer (Phase 2.3) and the OpenEvolve
-bridge (Phase 1.2) will use these libraries; you can call them from Python today.
+`export` turns a task into a directory that OpenEvolve, at the pinned commit `e833158b`, runs as is. OpenEvolve then
+chooses parents and prompts; the engine still does every evaluation.
 
-### 5.1 The mock proposer
+```sh
+universal-evolve export TASK --to openevolve --out EXPORT --agent opencode --model MODEL \
+    --set budget.proposals=20 --set budget.cost_usd=5 \
+    --set 'budget.cost_bases=["native-reported","api-list-price-estimate"]'
+sh EXPORT/run.sh        # needs openevolve-run and headless on PATH
+universal-evolve finalize EXPORT/run
+```
+
+**What the export holds:**
+
+- `initial_program.<ext>`, and `seeds/<i>.<ext>` for extra seeds, which start islands 1, 2, ….
+- `evaluator.py`, which runs the full development plan through `eval-once` for each program OpenEvolve evaluates,
+  with the launch environment frozen at export. A ranked candidate becomes `combined_score` (the fitness: higher is
+  better, whatever the task's direction) plus `task_<metric>` metrics. Anything else becomes `combined_score: 0.0`
+  with `error: "<outcome>:<reason>"`, which OpenEvolve ranks below every valid program. Edits outside the editable
+  regions are restored, as for a proposal, and a changed evaluator is an `error`, never a score.
+- `config.yaml`, holding only keys OpenEvolve's dataclasses define (its loader drops others silently), with cascade
+  evaluation, the embedding novelty check and OpenEvolve's own evaluation retries off, and the evolution trace on.
+- `run.sh`, which checks the bridge, starts it, runs OpenEvolve, and imports the result into `EXPORT/run`.
+- `export.json`, the manifest: the evaluation identity, the settings the bridge uses, capabilities and fidelity
+  notes.
+
+**`--llm`** chooses who answers OpenEvolve's prompts. With `headless` (the default), OpenEvolve writes each request
+to a queue and `universal-evolve bridge openevolve` answers it through Headless (§6.2), recording every attempt's
+usage. `claude_code`, `copilot_cli`, `codex_app_server` and `openai` use OpenEvolve's own providers instead, and then
+no usage is recorded.
+
+**What is not exported:** the held-out evaluator, private metrics, fingerprints and products, notes and
+injections, and multi-objective tasks. `kind = "files"` tasks cannot be exported.
+
+### 5.1 The bridge
+
+`run.sh` starts the bridge for you. It reads its settings from `export.json`; flags override them.
+
+- Each request runs through Headless in message mode, in a fresh empty workspace, under the §7.3 rules for the
+  agent (for OpenCode, `--allow read-only`). Billing is the subscription for Claude and Codex.
+- Every request gets an answer, because OpenEvolve waits forever otherwise. A failed attempt is retried up to
+  `budget.attempts_per_packet` times; after that, and for a prompt over `max_prompt_bytes`, the answer is empty,
+  which OpenEvolve records as a failed iteration.
+- With `budget.cost_usd` set, the bridge stops spending once the observed cost of the counted `cost_bases` reaches
+  it, or when usage is unknown; later requests get empty answers.
+- It writes `bridge.json` (the preflight), `bridge-usage.jsonl` (each attempt, with its usage) and
+  `bridge-events.jsonl` (each request's result) into OpenEvolve's output directory.
+
+### 5.2 The imported run
+
+`import --from openevolve EXPORT --run RUN` builds a run record from the evolution trace, its failures file, the
+engine's stored evaluations and the bridge's records:
+
+- one candidate per program, with its parents, and one packet per iteration. Valid children have outcome
+  `ranked`; OpenEvolve's own admissions and islands are not reconstructed. Iterations without a child are
+  `parse_failed` (or `error` when the LLM call failed);
+- usage joined to iterations by prompt, and functional duplicates from the evaluator's stored fingerprints;
+- `import.json`: the ID map, unresolved parents, any disagreement between OpenEvolve's `combined_score` and the
+  engine's stored evaluation, and whether the history is complete.
+
+The imported run is `stopped`. `ask`, `inject` and `extend` refuse it, but `status`, `report`, `finalize`,
+`verify` and `fork` work. If the task's evaluator changed after the export, `finalize` and `verify` refuse with
+exit 6.
+
+---
+
+## 6. Proposer libraries
+
+The `run` loop and the Headless proposer (Phase 2.3) will use these libraries, and the OpenEvolve bridge (§5.1)
+already does; you can call them from Python today.
+
+### 6.1 The mock proposer
 
 `universal_evolve.proposers.mock` drives runs at zero spend, for tests and demonstrations:
 
@@ -426,7 +493,7 @@ bridge (Phase 1.2) will use these libraries; you can call them from Python today
 
 It never reports a score; the engine evaluates what it writes.
 
-### 5.2 Headless
+### 6.2 Headless
 
 `universal_evolve.proposers.headless` implements plan §7.3 against Headless 0.7.0:
 

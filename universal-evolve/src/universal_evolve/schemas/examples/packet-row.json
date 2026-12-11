@@ -1,9 +1,9 @@
 {
   "attempts": 0,
   "candidate": "c-000006",
-  "created": "2026-12-11T19:48:15.791Z",
+  "created": "2026-12-11T22:19:57.496Z",
   "decision_state_seq": 58,
-  "finished": "2026-12-11T19:48:15.945Z",
+  "finished": "2026-12-11T22:19:57.634Z",
   "id": "p-000006",
   "ignored_files": [],
   "improved_best": false,
@@ -11,15 +11,15 @@
     "c-000002"
   ],
   "island": 2,
-  "lease_epoch": 1797020295.790977,
-  "lease_expires": "2026-12-11T20:18:15.790Z",
+  "lease_epoch": 1797029397.496131,
+  "lease_expires": "2026-12-11T22:49:57.496Z",
   "mode": "files",
   "operator": "diff",
   "outcome": "invalid",
   "outcome_reason": null,
   "packet": {
     "artifacts": [],
-    "created": "2026-12-11T19:48:15.791Z",
+    "created": "2026-12-11T22:19:57.496Z",
     "id": "p-000006",
     "inspirations": [
       "c-000002"
@@ -29,7 +29,7 @@
       "text": "Make small, targeted improvements inside the parent's editable regions."
     },
     "island": 2,
-    "lease_expires": "2026-12-11T20:18:15.790Z",
+    "lease_expires": "2026-12-11T22:49:57.496Z",
     "limits": {
       "max_bytes": 262144,
       "max_summary_chars": 4000
@@ -47,7 +47,7 @@
     },
     "render": "workspace",
     "response_mode": "files",
-    "run_id": "r-20261211-4bn2v3",
+    "run_id": "r-20261211-gwezbi",
     "schema": "universal-evolve/packet/1",
     "self_check": false
   },
@@ -57,6 +57,6 @@
   "schema": "universal-evolve/packet-row/1",
   "seq": 70,
   "state": "terminal",
-  "submitted": "2026-12-11T19:48:15.796Z",
-  "workspace": "/home/user/evolve/work/r-20261211-4bn2v3/p-000006"
+  "submitted": "2026-12-11T22:19:57.499Z",
+  "workspace": "/home/user/evolve/work/r-20261211-gwezbi/p-000006"
 }

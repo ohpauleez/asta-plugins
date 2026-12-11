@@ -405,3 +405,20 @@ def test_prompt_template_ships_the_same_normalizer(tmp_path):
     templates.init(tmp_path / "prompt-task", template="prompt")
     copied = (tmp_path / "prompt-task/eval/headless_usage.py").read_bytes()
     assert copied == Path(headless_usage.__file__).read_bytes()
+
+
+def test_agents_do_not_inherit_the_harness_session_or_the_users_agent(
+    tmp_path, fake, monkeypatch
+):
+    monkeypatch.setenv("OPENCODE_SESSION_ID", "ses_parent")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    space = workspace(tmp_path)
+    headless.run_cli(invocation("opencode"), space, binary=str(FAKE))
+    (call,) = fake()
+    assert call["inherited"] == []
+    assert "opencode.json" in call["work_dir_files"]
+    pinned = json.loads((space / "opencode.json").read_text())
+    assert pinned["default_agent"] == "build"
+    other = workspace(tmp_path / "claude")
+    headless.run_cli(invocation("claude"), other, binary=str(FAKE))
+    assert "opencode.json" not in fake()[-1]["work_dir_files"]
