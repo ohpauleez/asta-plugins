@@ -1,6 +1,7 @@
 import difflib
 from pathlib import Path
 
+from . import objectives
 from .errors import EvolveError
 from .evaluation import materialize
 from .formats import dumps, text, timestamp
@@ -10,12 +11,17 @@ INSTRUCTIONS = {
     "rewrite": "Restructure the editable regions substantially; keep the interfaces.",
     "crossover": "Combine the strengths of both parents into the primary parent's structure.",
     "fix": "Make the parent valid using its feedback; keep what works.",
+    "explore": "Propose a structurally different approach, given the archive summary and the inspirations. Do not merely retune the parent.",
 }
+# The author of periodic archive summaries (auxiliary.notes); explore shows the latest.
+SUMMARY_AUTHOR = "recorded-auxiliary"
 CONTRACT = """The engine, not you, evaluates and ranks candidates. Never report a score.
-Do not read outside this workspace or run an evaluator. The profile is cooperative:
-these instructions are not a confidentiality or security boundary.
+Do not read outside this workspace or run an evaluator.
 Keep protected bytes and marker lines unchanged. Never add, remove or rename files.
+A copy of a candidate that was already evaluated is a duplicate and uses up the proposal.
 """
+# Feedback shown for each secondary parent and inspiration; the primary's is in full.
+PEER_FEEDBACK_CHARS = 1000
 
 
 def visible(candidate, config):
@@ -26,6 +32,41 @@ def visible(candidate, config):
         for key, value in metrics.items()
         if allowed == "all" or key in allowed
     }
+
+
+def assessment(candidate, config, *, feedback_chars=None, objective_values=True):
+    """A shown candidate's development score, outcome, objectives, visible metrics and
+    feedback. Without other candidates' scores, a proposer cannot tell which of the
+    shown programs worked; OpenEvolve and Shinka show them too (plan §4.4)."""
+    score = candidate.get("score")
+    shown = (
+        "none"
+        if score is None
+        else format(score, ".10g")
+        if isinstance(score, float)
+        else str(score)
+    )
+    label = "Combined score" if config.get("objectives") else "Score"
+    lines = [
+        f"{label}: {shown} ({objectives.direction(config)}). "
+        f"Outcome: {candidate.get('outcome') or 'not evaluated'}."
+    ]
+    measured = candidate.get("objectives")
+    if objective_values and config.get("objectives") and measured:
+        lines.append(
+            "Objectives: "
+            + ", ".join(
+                f"{o['name']} = {measured[o['name']]}" for o in config["objectives"]
+            )
+            + "."
+        )
+    lines.append("Visible metrics: " + dumps(visible(candidate, config)))
+    feedback = candidate.get("feedback") or ""
+    if feedback_chars is not None and len(feedback) > feedback_chars:
+        feedback = (feedback[:feedback_chars] + " [feedback truncated]").lstrip()
+    if feedback:
+        lines.append("Feedback: " + feedback)
+    return "\n".join(lines)
 
 
 def lineage_diff(parent_id, parent, grandparent_id, grandparent, limit=4000) -> str:
@@ -63,12 +104,26 @@ def render(
     lease,
     grandparent=None,
     artifacts=None,
+    managed=False,
 ):
     run, config = state["run"], state["run"]["config"]
+    proposer_profile = config["proposer"]["profile"] if managed else "cooperative"
+    summary = None
+    if decision["operator"] == "explore":
+        latest = max(
+            (n for n in state["notes"].values() if n["author"] == SUMMARY_AUTHOR),
+            key=lambda n: n["id"],
+            default=None,
+        )
+        if latest:
+            limit = config["context"]["notes_max_chars"]
+            summary = (latest["id"], latest["content"][:limit])
     note_ids, notes, remaining = [], [], config["context"]["notes_max_chars"]
     for note in reversed(list(state["notes"].values())):
         if remaining <= 0:
             break
+        if summary and note["id"] == summary[0]:
+            continue
         content = f"## {note['id']} ({note['author']})\n{note['content']}\n"
         content = content[:remaining]
         note_ids.append(note["id"])
@@ -76,11 +131,7 @@ def render(
         remaining -= len(content)
     primary = state["candidates"][decision["parents"][0]]
     context = [(path, frozen[path]) for path in config["context"]["files"]]
-    feedback = (
-        primary.get("feedback", "")
-        + "\nVisible metrics: "
-        + dumps(visible(primary, config))
-    )
+    feedback = assessment(primary, config, objective_values=False)
     if grandparent:
         grandparent_id, grandparent_files = grandparent
         diff = lineage_diff(
@@ -102,7 +153,11 @@ def render(
         "lease_expires": timestamp(lease),
         "operator": decision["operator"],
         "island": decision["island"],
-        "primary_parent": {"id": primary["id"], "metrics": visible(primary, config)},
+        "primary_parent": {
+            "id": primary["id"],
+            "score": primary.get("score"),
+            "metrics": visible(primary, config),
+        },
         "inspirations": list(inspirations),
         "render": "inline" if mode == "message" else "workspace",
         "response_mode": mode,
@@ -114,16 +169,41 @@ def render(
             "max_bytes": config["candidate"]["max_bytes"],
             "max_summary_chars": 4000,
         },
-        "self_check": False,
+        "self_check": bool(config["evaluate"].get("self_check"))
+        and mode == "files"
+        and proposer_profile == "cooperative",
         "notes": note_ids,
     }
     if secondary:
         packet["secondary_parent"] = {
             "id": secondary,
+            "score": state["candidates"][secondary].get("score"),
             "metrics": visible(state["candidates"][secondary], config),
         }
     inspirations = dict(inspirations)
-    maximum = config["proposer"].get("max_prompt_bytes", 120000) or 120000
+    secondary_chars = PEER_FEEDBACK_CHARS
+
+    def peer(cid):
+        chars = secondary_chars if cid == secondary else PEER_FEEDBACK_CHARS
+        return assessment(state["candidates"][cid], config, feedback_chars=chars)
+
+    def evaluations():
+        chunks = []
+        if secondary:
+            chunks.append(
+                f"# Secondary parent {secondary} (secondary/)\n{peer(secondary)}"
+            )
+        for cid in inspirations:
+            chunks.append(f"# Inspiration {cid} (inspirations/{cid}/)\n{peer(cid)}")
+        return "\n\n".join(chunks) + "\n" if chunks else ""
+
+    maximum = config["proposer"].get("max_prompt_bytes") or 120000
+    if managed and config["proposer"]["kind"] == "headless":
+        from .proposers.headless import plan
+
+        maximum = plan(
+            config["proposer"], trust_local=run.get("trust_local", False)
+        ).prompt_bytes
 
     def embedded_artifacts():
         chunks = []
@@ -135,20 +215,46 @@ def render(
         return chunks
 
     def content():
-        chunks = ["# Proposal " + pid, CONTRACT, INSTRUCTIONS[decision["operator"]]]
+        profile = proposer_profile
+        warning = "Proposer profile: " + profile + "."
+        if profile == "cooperative":
+            warning += " No confidentiality or host isolation; read restrictions are instructions only."
+        chunks = [
+            "# Proposal " + pid,
+            CONTRACT,
+            warning,
+            INSTRUCTIONS[decision["operator"]],
+        ]
+        if config.get("objectives"):
+            chunks.append("# Objectives\n\n" + objectives.describe(config, primary))
+        if config["search"].get("notes", {}).get("interval"):
+            chunks.append(
+                "Include your plan, the structural change and what the development feedback supports in the response summary. Do not report a self-computed score."
+            )
         if mode == "message":
             chunks += ["# Task", description, "# Run notes", *notes]
+            if decision["operator"] == "explore":
+                chunks += [
+                    "# Archive summary" + (f" ({summary[0]})" if summary else ""),
+                    summary[1] if summary else "No archive summary is included.",
+                ]
             for path, data in context:
                 chunks += ["# Context: " + path, text(data)]
-            for role, files in parents.items():
+            for (role, files), cid in zip(parents.items(), decision["parents"]):
                 for path, data in files.items():
-                    chunks += [f"# {role}: {path}", text(data)]
+                    chunks += [f"# {role} {cid}: {path}", text(data)]
+                if role == "secondary":
+                    chunks += [
+                        f"# Evaluation of the secondary parent {cid}",
+                        peer(cid),
+                    ]
             for cid, files in inspirations.items():
                 for path, data in files.items():
                     chunks += [f"# Inspiration {cid}: {path}", text(data)]
+                chunks += [f"# Evaluation of inspiration {cid}", peer(cid)]
             chunks += embedded_artifacts()
             chunks += [
-                "# Feedback",
+                f"# Feedback on the parent {primary['id']}",
                 feedback,
                 '# Response\nReturn only JSON: {"schema":"universal-evolve/response/1","summary":"...","files":[{"path":"'
                 + config["candidate"]["paths"][0]
@@ -161,6 +267,13 @@ def render(
                 "Inspirations: "
                 + ", ".join("inspirations/" + cid for cid in inspirations),
             ]
+            if secondary or inspirations:
+                chunks.append(
+                    "Read evaluations.md: the score, outcome and feedback of the "
+                    "other candidates shown."
+                )
+            if summary:
+                chunks.append("Read archive-summary.md: the latest archive summary.")
             if artifacts:
                 chunks.append(
                     "The evaluator's outputs for the parent: "
@@ -171,6 +284,12 @@ def render(
                 + ", ".join(config["candidate"]["paths"]),
                 "Write a short summary to response/summary.md.",
             ]
+            if packet["self_check"]:
+                chunks.append(
+                    "A public self-check is available for this packet; run only it "
+                    "(`self-check` for this packet, as your orchestrator's instructions "
+                    "say) before replying, and launch no other evaluator."
+                )
         return "\n\n".join(chunks) + "\n"
 
     # Dropped or shortened in this order until the prompt fits; parents never are.
@@ -180,6 +299,8 @@ def render(
         elif notes:
             notes.pop()
             note_ids.pop()
+        elif summary:
+            summary = None
         elif context:
             path, data = context[-1]
             if len(data) > 128:
@@ -189,6 +310,8 @@ def render(
                 context.pop()
         elif artifacts:
             artifacts.pop(next(reversed(artifacts)))
+        elif secondary and secondary_chars:
+            secondary_chars = 0
         elif feedback:
             feedback = feedback[: len(feedback) // 2] if len(feedback) > 32 else ""
         else:
@@ -196,6 +319,8 @@ def render(
     packet["notes"] = note_ids
     packet["inspirations"] = list(inspirations)
     packet["artifacts"] = list(artifacts)
+    if decision["operator"] == "explore":
+        packet["archive_summary"] = summary[0] if summary else None
     files = {
         "packet.md": content().encode(),
         "packet.json": (dumps(packet) + "\n").encode(),
@@ -204,6 +329,10 @@ def render(
         "feedback.md": feedback.encode(),
         "response/summary.md": b"",
     }
+    if summary:
+        files["archive-summary.md"] = summary[1].encode()
+    if evaluations():
+        files["evaluations.md"] = evaluations().encode()
     files.update({"context/" + path: data for path, data in context})
     files.update({"artifacts/" + path: data for path, data in artifacts.items()})
     for role, candidate_files in parents.items():

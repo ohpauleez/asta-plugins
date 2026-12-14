@@ -90,8 +90,10 @@ def test_cross_plugin_references_are_declared_dependencies():
 
 
 def test_layers_depend_on_asta_tools():
-    for name in ("asta-assistant", "asta-flows", "asta-dev"):
+    for name in ("asta-assistant", "asta-flows", "asta-dev", "asta-evolve"):
         assert "asta-tools" in _dependencies(name), name
+    assert "asta-flows" in _dependencies("asta-evolve")
+    assert "asta-evolve" not in _dependencies("asta-flows")
 
 
 def test_reference_pattern_catches_long_plugin_names():

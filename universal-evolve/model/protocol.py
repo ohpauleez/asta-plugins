@@ -129,7 +129,7 @@ class Protocol:
                 or packet["state"] != "leased"
             ):
                 raise Rejected()
-            packet["expiry"] += LEASE
+            packet["expiry"] = max(packet["expiry"], self.clock + LEASE)
         elif operation == "abandon":
             if not packet or packet["state"] == "submitted":
                 raise Rejected()

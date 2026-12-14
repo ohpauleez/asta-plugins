@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import objectives
 from .config import environment, input_files, runtime
 from .errors import EvolveError, FenceLost
 from .formats import (
@@ -256,8 +257,6 @@ def bwrap_arguments(spec: dict) -> list[str]:
 
 
 def preflight(config: dict):
-    if config.get("objectives"):
-        raise EvolveError("multiobjective_execution_is_phase_3")
     selected = runtime(config)
     if selected == "bwrap":
         # Probe with the same options a launch uses (--size needs bubblewrap 0.9+).
@@ -843,6 +842,22 @@ def launch(
             raise
         outcome, reason, retryable = "error", str(exc), True
     finally:
+        if not result and (out / "result.json").exists():
+            try:
+                diagnostic = loads(
+                    read_regular(out, "result.json", spec["limits"]["result_bytes"])
+                )
+                records = diagnostic.get("usage", [])
+                for record in records:
+                    validate("usage", record)
+                if records:
+                    result = {
+                        "schema": "universal-evolve/result/1",
+                        "valid": False,
+                        "usage": records,
+                    }
+            except (OSError, EvolveError, AttributeError, TypeError):
+                pass
         for path in (snapshot, scratch, task_view, out):
             remove_owned_tree(path)
         try:
@@ -879,13 +894,24 @@ def launch(
     }
 
 
-def plan(config: dict, execute):
+def plan(config: dict, execute, *, promote=None):
     """Pure orchestration over an injected physical-launch function."""
-    spec, direction = config["evaluate"], config["task"]["objective"]
+    spec, direction = config["evaluate"], objectives.direction(config)
     stages, launches = [], []
     outcome, screened = None, None
     ranking_results = []
     for stage in spec["stages"]:
+        if (
+            promote
+            and stages
+            and stage == spec["promote"]["stage"]
+            and not promote(stage, stages[-1]["score"])
+        ):
+            outcome, screened = "screened_out", stage
+            stages.append(
+                {"stage": stage, "valid": False, "score": None, "launches": []}
+            )
+            break
         finals, stage_launches = [], []
         for repeat in range(spec["repeats"]):
             for retry in range(spec["infra_retries"] + 1):
@@ -904,15 +930,36 @@ def plan(config: dict, execute):
             finals.append(result)
         outcomes = {r["outcome"] for r in finals}
         valid = outcomes == {"ok-valid"}
+        combined = {}
+        if valid and config.get("objectives"):
+            raw = {
+                o["name"]: aggregate(
+                    [r["result"]["objectives"][o["name"]] for r in finals],
+                    spec["aggregate"],
+                    o["direction"],
+                )
+                for o in config["objectives"]
+            }
+            combined = objectives.combine(config, raw)
         score = (
-            aggregate(
-                [r["result"]["score"] for r in finals], spec["aggregate"], direction
+            combined["score"]
+            if combined
+            else (
+                aggregate(
+                    [r["result"]["score"] for r in finals], spec["aggregate"], direction
+                )
+                if valid
+                else None
             )
-            if valid
-            else None
         )
         stages.append(
-            {"stage": stage, "valid": valid, "score": score, "launches": stage_launches}
+            {
+                "stage": stage,
+                "valid": valid,
+                "score": score,
+                "launches": stage_launches,
+                **combined,
+            }
         )
         for launch_outcome, candidate_outcome in CANDIDATE_OUTCOMES:
             if launch_outcome in outcomes:
@@ -945,7 +992,9 @@ def plan(config: dict, execute):
                     "id": key,
                     "valid": all(g[key]["valid"] for g in grouped),
                     "score": aggregate(
-                        [g[key]["score"] for g in grouped], spec["aggregate"], direction
+                        [g[key]["score"] for g in grouped],
+                        spec["aggregate"],
+                        objectives.instance_direction(config),
                     ),
                 }
                 for key in grouped[0]
@@ -953,6 +1002,16 @@ def plan(config: dict, execute):
     fingerprints = {r["result"].get("fingerprint") for r in ranking_results}
     return {
         "outcome": outcome or "ranked",
+        "evaluator_usage": [
+            record
+            for launch in launches
+            for record in launch.get("result", {}).get("usage", [])
+        ],
+        **(
+            {k: stages[-1][k] for k in ("objectives", "normalized", "clipped")}
+            if ranking_results and config.get("objectives")
+            else {}
+        ),
         "outcome_reason": next(
             (
                 r.get("outcome_reason")

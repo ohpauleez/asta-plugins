@@ -46,6 +46,7 @@ by this adapter's selection. Unrelated skills should be kept.
 /asta-skills enable asta-tools-semantic-scholar
 /asta-skills disable asta-tools-find-literature
 /asta-skills enable-bundle asta-flows
+/asta-skills enable-bundle asta-evolve
 /asta-skills disable-bundle asta-flows
 /asta-skills reset
 ```
@@ -106,7 +107,7 @@ disabled exception. A bundle command clears that bundle's individual overrides:
 Unknown IDs, fields, or invalid JSON produce an error instead of silently
 changing the selection. Commands write the file atomically.
 
-The four bundles are `asta-tools`, `asta-flows`, `asta-assistant`, and `asta-dev`.
+The five bundles are `asta-tools`, `asta-flows`, `asta-assistant`, `asta-dev`, and `asta-evolve`.
 All are installed together so hidden dependencies remain resolvable. Enabling a
 bundle does not advertise its dependencies automatically.
 

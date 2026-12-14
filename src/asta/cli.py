@@ -9,6 +9,7 @@ from asta.autodiscovery.commands import autodiscovery
 from asta.commands.auth import auth
 from asta.commands.workspace import workspace
 from asta.documents import documents
+from asta.evolve import evolve
 from asta.experiment import experiment
 from asta.feedback import feedback
 from asta.literature.find import find
@@ -71,6 +72,7 @@ cli.add_command(artifacts, name="artifacts")
 
 # Register passthrough commands
 cli.add_command(documents)
+cli.add_command(evolve)
 cli.add_command(experiment)
 cli.add_command(pdf_extraction)
 cli.add_command(autodiscovery)

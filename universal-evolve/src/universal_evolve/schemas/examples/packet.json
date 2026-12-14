@@ -20,7 +20,8 @@
     "metrics": {
       "min_gap": 1.9999999711917127e-09,
       "min_radius": 0.08333333233333333
-    }
+    },
+    "score": 2.1666666406666666
   },
   "render": "workspace",
   "response_mode": "files",

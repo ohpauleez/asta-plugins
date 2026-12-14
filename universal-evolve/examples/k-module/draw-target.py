@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Draw a new target from a replicate's RNG seed: ``draw-target.py <seed>``.
 
-The benchmark runner (Phase 3) draws one per replicate and keeps it outside the
-task directory. The target is an evaluator input, so changing it changes the
-evaluation identity, as it should.
+It overwrites ``eval/secret/target.json`` next to this script. ``benchmark run``
+copies the task into each cell's directory (``<campaign>/<cell>/task``, outside
+every proposer workspace) and runs this script on the copy with the replicate's
+RNG seed (manifest ``seed`` + replicate), so every arm of a replicate shares one
+target and each cell records the seed and the target's SHA-256. The committed
+target is only the default for ad hoc runs. The target is an evaluator input, so
+changing it changes the evaluation identity, as it should.
 """
 
 import json

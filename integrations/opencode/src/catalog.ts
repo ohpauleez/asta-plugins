@@ -38,7 +38,7 @@ export function splitSkill(markdown: string): { frontmatter: Record<string, unkn
 export function normalizeInstructions(markdown: string, catalog: Catalog): string {
   const ids = new Set(catalog.skills.map((skill) => skill.id))
   return markdown
-    .replace(/\/?(asta-(?:tools|flows|assistant|dev)):([a-z0-9-]+)/g, (_match, bundle, name) => {
+    .replace(/\/?(asta-(?:tools|flows|assistant|dev|evolve)):([a-z0-9-]+)/g, (_match, bundle, name) => {
       const id = `${bundle}-${name}`
       if (!ids.has(id)) throw new Error(`Unknown skill reference: ${bundle}:${name}`)
       return id

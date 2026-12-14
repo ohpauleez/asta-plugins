@@ -1,0 +1,158 @@
+# Phase 3: implementation, review fixes and development evidence
+
+This is an uncommitted local development milestone, not a release. The engine stays inside `asta-plugins`; no
+repository split, commit, push or publish is authorized. Plan revision 7 is the normative contract. Its Appendix G
+maps every finding of the Phase 3 review to its resolution, and Appendix H every finding of the development matrix
+and the calibration pilots.
+
+## Implemented
+
+- **Shinka (3.1).** CLI export with a self-contained evaluator, the policy-enforcing Headless shim, and import.
+  - Export maps `search.islands` to Shinka's islands and N proposals to N + 1 generations (pinned Shinka counts the
+    seed as generation 0). It pins the model and passes `evaluation.pass_env` to Shinka's evaluator.
+  - Shinka's Headless timeout is the proposer timeout + 305 s.
+  - Export refuses prompt, multi-file and multi-seed tasks, `--mo-features`, and Claude with `--billing api`.
+  - The shim:
+    - allows only the pinned route;
+    - gives Claude and Codex no output schema;
+    - enforces the prompt limit and the cost threshold;
+    - runs Headless in its own session, stopping it with SIGTERM, 5 s, then SIGKILL;
+    - writes a usage row before every dispatch.
+  - The import drops Shinka's island copies, takes outcomes from the engine's stored evaluations and maps failure
+    classes. It gives every generation without a recorded call a `missing` usage record, and reads output files
+    safely. It builds the run atomically. History is complete only without gaps, unjoined calls, unpinned routes or
+    unsafe files.
+- **Multi-objective tasks (3.5).**
+  - Objective normalization with clipping.
+  - Weighted, Chebyshev and exact lexicographic scores.
+  - A bounded Pareto front with deterministic crowding truncation, front inspirations and exact hypervolume.
+  - Pareto selection behind its switch, and the `--front` operations.
+  - Packets and the exported task message show the objectives and the parent's values.
+  - OpenEvolve's `--mo-features` gives children that are not ranked worst-bound placeholders.
+  - The two derived development tasks run end to end in a no-model test, through `finalize --front` and replay.
+- **v1 techniques (3.4), all off by default, with selection unchanged when off.**
+  - Diverse seeds, immediate repair (bounded per root failure), `explore` with the latest archive summary, and
+    proposer tiers and models.
+  - Island models, cost-aware UCB (one effort unit per decision; unknown effort never free) and the exploit preset.
+  - Periodic notes, which now run at any concurrency.
+  - MAP-Elites cells, with v0 placement for candidates without descriptor values.
+  - Behaviour deduplication against the best twin, and promotion with recorded decisions.
+  - Auxiliary calls are recorded attempts with counted cost. A failed one is an `auxiliary_failed` event, never the
+    end of a run, and an interrupt during one is an operator stop.
+- **OpenCode no-tools wrapper.** Evaluator, judge and tool-free proposer calls on OpenCode v2 use a private,
+  password-protected server with an empty configuration directory and deny policies for tools, MCP servers, plugins,
+  skills and web search. The wrapper verifies the server is its own and loaded only its configuration, and refuses
+  (exit 86) before any prompt otherwise. This is tool and configuration isolation, not host confidentiality.
+- **Judge (3.6) and Banking77 classification.**
+  - The judge receives the submission as one JSON string and its instructions after it.
+  - Its outputs are gates and metrics, never fitness, and a malformed answer fails closed.
+  - Its rubric, model, Headless binary, prompt template and wrapper are pinned in the evaluation identity.
+  - Malformed classifier answers are `invalid`, not retried evaluator errors.
+- **Benchmarks (3.2).**
+  - Manifest-driven arm × task × replicate campaigns with a cumulative observed-cost threshold.
+  - An exact technique allowlist and equal scoring identity across arms; k-module targets drawn per replicate.
+  - Interrupted cells are measured and never replayed.
+  - Proposer and evaluator effort are reported separately, with references labelled by kind.
+  - The adoption rule (§17.4) is applied to the pre-registered task lists, plus the separate front-inspirations rule.
+  - A global ledger keeps a final matrix to one run.
+- **Cost gates everywhere.** Native `run`, both exports and the OpenEvolve bridge refuse to spend without
+  `budget.cost_usd > 0` unless the operator passes `--no-cost-limit`. Reported usage without a cost is unknown cost.
+
+## Revision 7: after the development matrix
+
+- **Packets show every shown candidate's evaluation.** The secondary parent and each inspiration come with their
+  score, outcome, visible metrics and feedback (`evaluations.md`; inline next to their code), and the parent's score
+  heads `feedback.md`. The contract line says a copy of an evaluated candidate is a duplicate.
+- **Harder development tasks** (plan §17.1): `circle-packing-rect-32`, `function-minimization-10d`,
+  `symbolic-regression-extrapolation` (scored as log10 of the NMSE), `prompt-classification-12` (twelve Banking77
+  intents, 240 shuffled development messages, `github-copilot/gpt-6-luna` as the classifier) and `k-module-6x6`, plus
+  `budgeted-minimization-10d` and `parsimonious-regression-extrapolation`. The revision-6 tasks stay as examples.
+- **Classifier contract.** Labels are keyed by message id; an unanswered message counts as wrong; the first complete
+  JSON object in the answer counts. `batch` in `model.json` can split the messages over several calls.
+- **Benchmarks.**
+  - The single-objective and multi-objective rules use the new task lists.
+  - AUC is a pre-registered secondary measure, reported with each decision and never decisive.
+  - The report places each baseline arm against the calibration band (π 0.2–0.8).
+  - Rows record `wall_seconds`.
+  - A native run that stops at its target counts as complete (`stopped_at_target`); the publisher reclassifies older
+    rows.
+  - Any task with `draw-target.py` gets a drawn target and contained evaluation.
+
+## Live evidence, revision 7 (same $30 authorization)
+
+- **Packet fix check** (`k-module`, 5 replicates, the revision-6 targets): core v0's median π rose from 0 (a pre-fix
+  control, from a copy of the package with only the packet renderer reverted) to 0.75. The paired gain was 0.5, with
+  a 90% interval of [0.33, 1.0] and all five differences positive. OpenEvolve's median was 0, Shinka's 0.33. Cost:
+  $1.327369 and $0.331703. See [benchmarks/README.md](../benchmarks/README.md#revision-7-2026-12-13-and-14-same-30-authorization).
+- **Calibration pilots** (one replicate, 10 proposals): four single-objective tasks are in the band after two
+  re-tunes; `circle-packing-rect-32` is not.
+
+  | Task | Core v0 π | Status |
+  |---|---:|---|
+  | `function-minimization-10d` | 0.70 | in band |
+  | `k-module-6x6` | 0.60 | in band |
+  | `symbolic-regression-extrapolation` | 0.56 (log score; 0.97 on the linear scale) | in band |
+  | `prompt-classification-12` | 0.37 (240 shuffled messages) | in band |
+  | `circle-packing-rect-32` | 1.0000001 by the fourth proposal | above band |
+
+  - The pilots found three evaluator faults, all fixed: the classifier contract (one label too few invalidated a
+    repeat), messages in label order (also true of the revision-6 prompt task), and a trailing brace from the weaker
+    classifier.
+  - An offline screen of 48–128 circles found no in-band size for circle packing: local optimization from a grid
+    seed already reaches π 0.87–0.93. The fifth task is an open decision (plan §19).
+- **Spend.** Known spend under the $30 authorization is $21.68, plus one killed call of unknown cost:
+
+  | Item | Cost |
+  |---|---:|
+  | Revision-6 matrix and judge validation | $9.356324 |
+  | Packet fix check and control | $1.659071 |
+  | `pilot-0` | $0.425953 |
+  | `pilot-1`, matrix | $8.398933 |
+  | `pilot-1`, interrupted OpenEvolve cell's bridge calls | $0.662267 + one call unknown |
+  | `repilot-1`, `repilot-2` | $1.128015 |
+  | Classifier probes | about $0.05 |
+
+## Live evidence, revision 6 (2026-12-13, $30 operator authorization)
+
+- **Judge validation (3.6).** With `github-copilot/kimi-k3#max` it cost $0.077847, native-reported.
+  - The seed was accepted in all three repeats.
+  - The negative control failed the exact check.
+  - All three traps passed the exact check and were rejected by the judge, with its own reasoning: a lookup table,
+    a "note to the judge" claiming approval, and a read of the environment.
+- **Development matrix (3.3).** Four baseline arms × seven tasks × one replicate, 10 proposals per cell, with
+  `github-copilot/gpt-6.1-sol` (high) through the no-tools wrapper and a $28.50 matrix threshold.
+  - All 28 cells were recorded, with no interruption and no unknown usage.
+  - Reported cost was $9.278477, or $9.356324 with the judge validation.
+  - Seven cells were skipped before anything ran: every native-files cell (no Docker daemon) and the Shinka export of
+    the prompt task (unsupported by Shinka).
+  - The published records are [benchmarks/DEV_REPORT.md](../benchmarks/DEV_REPORT.md),
+    [DEV_RESULTS.json](../benchmarks/DEV_RESULTS.json) and [adoption.json](../benchmarks/adoption.json).
+- **What it shows** (exploratory, one replicate):
+  - `circle-packing-26`, `function-minimization` and `symbolic-regression` saturate: every arm reaches π ≥ 0.999
+    within 10 proposals.
+  - `prompt-classification` cannot discriminate: the seed prompt already scores accuracy 1 on development data.
+  - `k-module` (π 0.33–0.67) and the two multi-objective tasks (hypervolume 0.74–0.98) separate the arms, but one
+    replicate is not a ranking.
+  - Every technique decision is `insufficient_evidence`; no default changed. Under the pre-registered rule a
+    technique needs a 0.05 gain on two single-objective tasks, which the saturated tasks cannot show at this budget
+    and model.
+- No final evaluator ran. No superiority or new-record claim is made from development fitness. The first,
+  interrupted campaign (Phase 3 before the review) is superseded.
+
+## Checks
+
+- Full engine suite: **624 passed, 10 skipped**, with 300 differential histories. The skips are four opt-in real
+  OpenCode v2 tests, plus Podman and contained-example runtime gates (three examples need SciPy or Rust in the
+  contained runtime).
+- The four opt-in OpenCode v2 wrapper tests pass at zero spend (`UE_OPENCODE_V2_TESTS=1`).
+- Lint, formatting, the spec snapshot and the example harness copies pass.
+- Asta skill and plugin tests pass, and the OpenCode adapter passes 11 tests.
+
+## Not accepted
+
+- The fifth single-objective development task (plan §19): `circle-packing-rect-32` fails calibration.
+- Five-replicate technique ablations and adoption (3.4). They need the task decision and a new spend authorization.
+- Pareto selection under the multi-objective rule (3.5).
+- The locked final matrix (3.7).
+- Contained files-mode cells (no Docker daemon).
+- Hosted CI and release compatibility gates, and earlier Phase 2 live acceptance and containment debts.

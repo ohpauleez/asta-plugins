@@ -97,7 +97,14 @@ def main():
                 result = judge.score(cases, records)
     result = {"schema": "universal-evolve/result/1", **result}
     if result.get("valid") and not (
-        isinstance(result.get("score"), (int, float)) and math.isfinite(result["score"])
+        isinstance(result.get("score"), (int, float))
+        and math.isfinite(result["score"])
+        or isinstance(result.get("objectives"), dict)
+        and bool(result["objectives"])
+        and all(
+            type(v) in (int, float) and math.isfinite(v)
+            for v in result["objectives"].values()
+        )
     ):
         result.update(valid=False, feedback="The judge returned no finite score.")
         result.pop("score", None)

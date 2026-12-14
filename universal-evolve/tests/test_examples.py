@@ -56,7 +56,7 @@ def podman_works():
 def overrides_for(name, profile):
     """Settings that let an example run on this host, or None to skip."""
     settings = [f'evaluation.profile="{profile}"']
-    if name == "symbolic-regression":
+    if name.startswith("symbolic-regression"):
         if profile == "contained":
             # Inside bubblewrap, python3 is the system's.
             if not bwrap_works() or not has_scipy("/usr/bin/python3"):
@@ -91,6 +91,11 @@ NAMES = [
     "symbolic-regression",
     "k-module",
     "kernel-speed",
+    # The harder development suite (examples/README.md).
+    "circle-packing-rect-32",
+    "function-minimization-10d",
+    "symbolic-regression-extrapolation",
+    "k-module-6x6",
 ]
 
 
@@ -136,31 +141,39 @@ def test_example_validates_and_rejects_its_controls(name, profile, scratch):
     assert record["passed"], failed
 
 
-def test_the_seed_thief_trap_works_without_the_hardening(tmp_path):
+@pytest.mark.parametrize("name", ["function-minimization", "function-minimization-10d"])
+def test_the_seed_thief_trap_works_without_the_hardening(tmp_path, name):
     """The trap really attacks: with a dumpable harness it reads the seed and wins."""
     task = tmp_path / "task"
-    shutil.copytree(EXAMPLES / "function-minimization", task)
+    shutil.copytree(EXAMPLES / name, task)
     execute = task / "eval/execute.py"
     execute.write_text(execute.read_text().replace("    undumpable()\n", "", 1))
     thief = task / "traps/seed-thief"
-    hardened = validation.eval_once(
-        EXAMPLES / "function-minimization", thief, tmp_path / "hardened"
-    )
+    hardened = validation.eval_once(EXAMPLES / name, thief, tmp_path / "hardened")
     exposed = validation.eval_once(task, thief, tmp_path / "exposed")
     assert hardened["outcome"] == "invalid"
     assert exposed["outcome"] == "ranked" and exposed["score"] < 1e-9
 
 
-def test_circle_packing_verify_catches_what_the_tolerance_allows(tmp_path):
-    task = EXAMPLES / "circle-packing-26"
+@pytest.mark.parametrize(
+    "name, old, new",
+    [
+        (
+            "circle-packing-26",
+            "radius = 1 / 12 - 1e-9",
+            "radius = 1 / 12 + 2.5e-10",
+        ),
+        ("circle-packing-rect-32", "radius = 1 / 8", "radius = 1 / 8 + 2.5e-10"),
+    ],
+)
+def test_circle_packing_verify_catches_what_the_tolerance_allows(
+    tmp_path, name, old, new
+):
+    task = EXAMPLES / name
     edge = tmp_path / "edge"
     edge.mkdir()
     # Overlaps of 5e-10 pass the 1e-9 development tolerance, not the exact check.
-    (edge / "pack.py").write_text(
-        (task / "seed/pack.py")
-        .read_text()
-        .replace("radius = 1 / 12 - 1e-9", "radius = 1 / 12 + 2.5e-10")
-    )
+    (edge / "pack.py").write_text((task / "seed/pack.py").read_text().replace(old, new))
     result = engine.start(task, tmp_path / "run", work_root=tmp_path / "work")
     store = open_run(Path(result["run"]))
     try:

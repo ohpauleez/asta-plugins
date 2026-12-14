@@ -3,9 +3,9 @@ Copyright 2026 universal-evolve contributors
 Licensed under Apache-2.0 (see LICENSE).
 
 Ideas are reimplemented, not copied from reference engines. No reference engine
-source is vendored or required by this Phase-0 package.
+source is vendored or required by this package. Compatibility checks install pinned engines separately.
 
-Sources of ideas / future compatibility targets:
+Sources of ideas / compatibility targets:
 - OpenEvolve, https://github.com/algorithmicsuperintelligence/openevolve
   Apache-2.0; e833158b1732a8cbad19eb1893212495ef9ff194
 - ShinkaEvolve, https://github.com/SakanaAI/ShinkaEvolve
@@ -14,7 +14,23 @@ Sources of ideas / future compatibility targets:
   MIT; e992e30be9a53e9f779ea33af82df012325a346b
 - LoongFlow, https://github.com/baidu-baige/LoongFlow
   Apache-2.0; 945c78bc1554f8281aac40320b3599bd68d528d7
-- Headless, https://github.com/RobertTLange/headless-cli (future protocol: 0.7.0)
+- Headless, https://github.com/RobertTLange/headless-cli (protocol: 0.7.0;
+  local 0.7.1 fork required for OpenCode V2)
 - AlphaEvolve white paper, arXiv:2506.13131; PIKE, arXiv:2511.16964.
 
 These citations are not claims of compatibility or reproduced scientific results.
+
+The optional Phase-3 data preparation script creates a modified twelve-intent subset
+of Banking77, by Casanueva, Temcinas, Gerz, Henderson and Vulić (2020),
+Efficient Intent Detection with Dual Sentence Encoders, https://arxiv.org/abs/2003.04807.
+Source: https://github.com/PolyAI-LDN/task-specific-datasets,
+commit 57ec275d8078af65b7731c2a98be812d844a6d6b. License: CC BY 4.0,
+https://creativecommons.org/licenses/by/4.0/. The data is downloaded separately,
+not bundled. Modifications: twelve intents; deterministic hash selection of
+120 development and 204 disjoint final texts, retaining source labels.
+
+The test functions of the function-minimization examples (Rastrigin, Ackley,
+Rosenbrock, Levy, Schwefel, Griewank, Michalewicz, Styblinski-Tang, Salomon and
+Happy Cat) are standard benchmark functions from the optimization literature,
+reimplemented from their published definitions. The k-module examples reimplement
+the idea of OpenEvolve's examples/k_module_problem.

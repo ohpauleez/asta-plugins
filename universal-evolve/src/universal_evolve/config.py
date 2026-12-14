@@ -157,11 +157,26 @@ def normalize(raw: dict) -> dict:
         raise EvolveError("claim_ttl_must_be_positive")
     config["proposer"] = {
         "kind": "in-session",
-        "mode": "files",
+        "mode": "files"
+        if config.get("proposer", {}).get("kind", "in-session") != "headless"
+        else "message",
         "profile": "cooperative",
-        "max_prompt_bytes": 120000,
+        "max_prompt_bytes": 0,
+        "timeout": "15m",
+        "concurrency": 2,
         **config.get("proposer", {}),
     }
+    if duration(config["proposer"]["timeout"]) <= 0:
+        raise EvolveError("nonpositive_timeout: proposer.timeout")
+    if config["proposer"]["kind"] == "headless":
+        config["proposer"].setdefault("agent", "opencode")
+        config["proposer"].setdefault("effort", "high")
+        config["proposer"].setdefault("billing", "subscription")
+    if config["proposer"]["kind"] == "command":
+        if not config["proposer"].get("command"):
+            raise EvolveError("command_proposer_requires_command")
+        if config["proposer"]["profile"] != "cooperative":
+            raise EvolveError("command_proposer_is_cooperative")
     config["search"] = {
         "islands": 3,
         "island_capacity": 20,
@@ -184,6 +199,52 @@ def normalize(raw: dict) -> dict:
         or sum(config["search"]["operators"].values()) <= 0
     ):
         raise EvolveError("empty_operator_distribution")
+    search, proposer = config["search"], config["proposer"]
+    tiers = proposer.get("tiers", [])
+    names = [tier["name"] for tier in tiers]
+    if (proposer.get("models") or tiers) and proposer["kind"] != "headless":
+        raise EvolveError("models_and_tiers_require_a_headless_proposer")
+    # A tier may not run with less isolation than profiles.proposer reports.
+    if proposer["profile"] == "contained" and any(
+        tier.get("profile", "contained") != "contained" for tier in tiers
+    ):
+        raise EvolveError("tier_profile_weaker_than_proposer")
+    if (
+        len(set(names)) != len(names)
+        or search.get("repair", {}).get("tier")
+        and search["repair"]["tier"] not in names
+    ):
+        raise EvolveError("invalid_proposer_tier_reference")
+    if search.get("bandit") == "ucb" and not (proposer.get("models") or names):
+        raise EvolveError("bandit_requires_models_or_tiers")
+    if search.get("island_models") and not proposer.get("models"):
+        raise EvolveError("island_models_requires_models")
+    if search.get("island_models") and search.get("bandit") == "ucb":
+        raise EvolveError("island_models_and_bandit_are_exclusive")
+    if search.get("preset") == "exploit":
+        for key, value in {"islands": 1, "island_capacity": 5, "epsilon": 0}.items():
+            if key in raw.get("search", {}) and raw["search"][key] != value:
+                raise EvolveError("conflicting_exploit_preset")
+            search[key] = value
+    if search.get("island_models") and search["islands"] < 2:
+        raise EvolveError("island_models_requires_several_islands")
+    if search.get("explore") and not search.get("notes", {}).get("interval"):
+        raise EvolveError("explore_requires_notes_interval")
+    if search.get("archive") and any(
+        not (math.isfinite(d["lower"]) and math.isfinite(d["upper"]))
+        or d["lower"] >= d["upper"]
+        for d in search["archive"]["descriptors"]
+    ):
+        raise EvolveError("invalid_archive_descriptor_bounds")
+    if "promote" in config["evaluate"] and (
+        config["evaluate"]["promote"]["stage"] != config["evaluate"]["stages"][-1]
+        or len(config["evaluate"]["stages"]) < 2
+    ):
+        raise EvolveError("promotion_requires_last_stage_after_a_screen")
+    if search.get("archive") and search["selection"] == "pareto":
+        raise EvolveError("archive_and_pareto_selection_are_separate_techniques")
+    if objectives and config["search"]["front_capacity"] < 2 * len(objectives):
+        raise EvolveError("front_capacity_must_preserve_objective_extremes")
     config["budget"] = {
         "final_evaluations": 20,
         "wall": "24h",

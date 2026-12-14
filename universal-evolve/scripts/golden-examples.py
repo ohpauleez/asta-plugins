@@ -85,7 +85,7 @@ def main():
         launch = sorted((run / "launches").iterdir())[0]
         examples["result"] = loads((launch / "result.json").read_bytes())
         store.close()
-        exporter.export(task, work / "export")
+        exporter.export(task, work / "export", no_cost_limit=True)
         examples["export-manifest"] = loads((work / "export/export.json").read_bytes())
     finally:
         shutil.rmtree(work, ignore_errors=True)

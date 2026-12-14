@@ -6,11 +6,14 @@ outcome for OpenEvolve (plan §10.2):
 
 - a ranked candidate: ``{"combined_score": fitness, "task_<metric>": value, ...}``;
 - anything else: ``{"combined_score": 0.0, "error": "<outcome>:<reason>"}``, which
-  OpenEvolve ranks below every valid program, negative scores included.
+  OpenEvolve ranks below every valid program, negative scores included. With
+  declared objectives it also carries ``task_<objective>`` at the objective's
+  worst bound, so MAP-Elites features (``--mo-features``) exist on every program.
 
 The engine's own evaluation of each candidate is kept in ``evaluations/``, keyed
-by the candidate's identity, so ``import`` can check the mapping. Standard
-library only: OpenEvolve may run in another environment than the engine.
+by the candidate's identity, so ``import`` can check the mapping; evaluator usage
+goes to ``evaluation-usage.jsonl``, failures included. Standard library only:
+OpenEvolve may run in another environment than the engine.
 """
 
 import json
@@ -25,6 +28,12 @@ SETTINGS = json.loads(__SETTINGS__)  # noqa: F821 (filled in by export)
 
 def _failure(outcome, reason, feedback=""):
     metrics = {"combined_score": 0.0, "error": f"{outcome}:{reason or ''}"}
+    # OpenEvolve's database refuses a program that lacks a MAP-Elites feature
+    # (--mo-features), so a failure carries each objective at its worst bound.
+    # The error flag still ranks it last, and import ignores these values.
+    for objective in SETTINGS["objectives"]:
+        worst = objective["upper" if objective["direction"] == "minimize" else "lower"]
+        metrics["task_" + objective["name"]] = float(worst)
     return metrics, {"outcome": outcome, "feedback": feedback or ""}
 
 
@@ -33,7 +42,7 @@ def _unwrap(code: bytes) -> bytes:
     if not SETTINGS["wrapped_markers"]:
         return code
     lines = code.splitlines(keepends=True)
-    start, end = SETTINGS["wrapped_markers"]
+    start, end = (marker.encode() for marker in SETTINGS["wrapped_markers"])
     if lines and lines[0].strip() == start and lines[-1].strip() == end:
         return b"".join(lines[1:-1])
     return code
@@ -41,12 +50,79 @@ def _unwrap(code: bytes) -> bytes:
 
 def _keep(record: dict):
     """Store the engine's evaluation by candidate identity, atomically."""
+    record = {key: value for key, value in record.items() if key != "private"}
+    visible = SETTINGS["visible_metrics"]
+    if visible != "all":
+        record["metrics"] = {
+            key: value
+            for key, value in record.get("metrics", {}).items()
+            if key in visible
+        }
     directory = Path(SETTINGS["export_dir"]) / "evaluations"
     directory.mkdir(parents=True, exist_ok=True)
     name = record.get("candidate_identity") or "unknown"
     temporary = directory / f".{name}.{os.getpid()}.tmp"
     temporary.write_text(json.dumps(record, sort_keys=True))
     os.replace(temporary, directory / f"{name}.json")
+    _journal(
+        {
+            "candidate_identity": name,
+            "launches": record.get("eval_launches"),
+            "usage": record.get("evaluator_usage", []),
+            "outcome": record.get("outcome"),
+        }
+    )
+
+
+def _journal(row: dict):
+    """Evaluator usage, for the bridge's and the shim's cost threshold and for import."""
+    import fcntl
+
+    with (Path(SETTINGS["export_dir"]) / "evaluation-usage.jsonl").open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        stream.write(json.dumps(row, allow_nan=False) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _salvage(out: Path, reason: str):
+    """Record what eval-once's launches spent when it failed without a result.
+
+    A finished launch keeps its usage in result.json. One that never finished
+    (eval-once timed out or died mid-launch) may have spent: it contributes the
+    usage its evaluator wrote ahead, or a ``missing`` record when there is none.
+    """
+    records, launches = [], 0
+    for launch in sorted(out.glob("l-*")) if out.is_dir() else []:
+        launches += 1
+        finished = (launch / "stdout.log").exists()
+        written = []
+        for path in (launch / "result.json", launch / "out" / "result.json"):
+            try:
+                written = json.loads(path.read_text()).get("usage") or []
+                break
+            except (OSError, ValueError, AttributeError):
+                continue
+        records += written
+        if not finished and not written:
+            records.append(
+                {
+                    "schema": "universal-evolve/usage/1",
+                    "usage_status": "missing",
+                    "cost": None,
+                    "cost_basis": None,
+                    "raw": {"reason": "evaluation_interrupted"},
+                }
+            )
+    _journal(
+        {
+            "candidate_identity": None,
+            "launches": launches,
+            "usage": records,
+            "outcome": "error",
+            "reason": reason,
+        }
+    )
 
 
 def _numeric(value):
@@ -76,6 +152,10 @@ def _map(result: dict):
         for instance in instances:
             if _numeric(instance.get("score")):
                 metrics["task_instance_" + instance["id"]] = float(instance["score"])
+    # Last, so a metric or an instance of the same name never overwrites an
+    # objective: import and the MAP-Elites features read task_<objective>.
+    for key, value in (result.get("objectives") or {}).items():
+        metrics["task_" + key] = float(value)
     artifacts = {"outcome": outcome, "feedback": feedback}
     if shown:
         artifacts["metrics"] = json.dumps(shown, sort_keys=True)
@@ -89,13 +169,14 @@ def _evaluate(program_path):
         target = candidate / SETTINGS["candidate_path"]
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(code)
+        out = Path(scratch) / "out"
         command = [
             *SETTINGS["engine"],
             "eval-once",
             SETTINGS["task_dir"],
             str(candidate),
             "--out",
-            str(Path(scratch) / "out"),
+            str(out),
             "--restore-protected",
             "--expect-identity",
             SETTINGS["evaluation_identity"],
@@ -106,6 +187,8 @@ def _evaluate(program_path):
             ],
             "--json",
         ]
+        # Below the engine's own evaluation timeout, so this process, not the
+        # engine's kill, ends a stuck evaluation and its usage is recorded.
         try:
             process = subprocess.run(
                 command,
@@ -114,22 +197,31 @@ def _evaluate(program_path):
                 timeout=SETTINGS["timeout_seconds"],
             )
         except subprocess.TimeoutExpired:
+            _salvage(out, "eval_once_timeout")
             return _failure("error", "eval_once_timeout")
         try:
             result = json.loads(process.stdout)
+            if not isinstance(result, dict):
+                raise ValueError(type(result).__name__)
         except ValueError:
+            _salvage(out, "eval_once_output")
             return _failure("error", f"eval_once_output: {process.stderr[-500:]}")
-    if process.returncode:
-        # The engine's own refusal (a changed evaluator, a missing runtime).
-        return _failure(
-            "error", f"eval_once_exit_{process.returncode}: {result.get('reason')}"
-        )
+        if process.returncode:
+            # The engine's own refusal (a changed evaluator, a missing runtime).
+            _salvage(out, f"eval_once_exit_{process.returncode}")
+            return _failure(
+                "error",
+                f"eval_once_exit_{process.returncode}: {result.get('reason')}",
+            )
     _keep(result)
     return _map(result)
 
 
 def evaluate(program_path):
-    metrics, artifacts = _evaluate(program_path)
+    try:
+        metrics, artifacts = _evaluate(program_path)
+    except Exception as error:  # an exception would reach OpenEvolve without features
+        metrics, artifacts = _failure("error", f"evaluator_exception: {error!r}"[:500])
     try:
         from openevolve.evaluation_result import EvaluationResult
     except ImportError:

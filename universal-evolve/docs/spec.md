@@ -1,7 +1,7 @@
 # universal-evolve: normative specification
 
-Generated from revision 4 of the implementation plan, sections 4–10, verbatim.
-Source SHA-256: `7de9daa847fa5f51f14a9cf4678631a2bd6451fa3086c9be90d71b23de929513`.
+Generated from revision 7 of the implementation plan, sections 4–10, verbatim.
+Source SHA-256: `25c64d957e7e1a197801823caae1901655637b22fbf520677dc286115a8f77d8`.
 
 **This specification is the target contract, not a claim that every
 capability or evidence obligation has been implemented.** See
@@ -233,7 +233,8 @@ A process killed by `SIGKILL` that has not used its CPU limit (for example, by a
   secondary/…           # crossover only
   inspirations/<cid>/…
   artifacts/…           # the parent's evaluator artifacts marked visible (§4.3), at most 256 KiB
-  feedback.md           # parent feedback, visible metrics, a diff of what the parent changed from its own parent
+  feedback.md           # parent score, outcome, visible metrics, feedback, and its change from its own parent
+  evaluations.md        # the secondary parent's and each inspiration's score, outcome, visible metrics and feedback
   response/files/…      # files mode: pre-filled with the primary parent
   response/summary.md   # files mode
 ```
@@ -242,11 +243,14 @@ A process killed by `SIGKILL` that has not used its CPU limit (for example, by a
 
 - `id`, `run_id`, `created`, `lease_expires`;
 - `operator`, `island`;
-- `primary_parent` (ID and visible metrics), `secondary_parent` (crossover only), `inspirations` (IDs);
+- `primary_parent` (ID, development score and visible metrics), `secondary_parent` (the same; crossover only),
+  `inspirations` (IDs);
 - `render` (`workspace` or `inline`), `response_mode` (`files` or `message`);
 - `instructions` (template ID and text), `limits` (`max_bytes`, `max_summary_chars` = 4,000);
 - `self_check` (bool), `notes` (the IDs of the run notes rendered into this packet), `artifacts` (the paths of the
-  artifacts included).
+  artifacts included);
+- `archive_summary` (the ID of the archive summary rendered into an `explore` packet, or null; files mode adds
+  `archive-summary.md`).
 
 All paths in it are workspace-relative.
 
@@ -259,18 +263,35 @@ All paths in it are workspace-relative.
   - context file contents;
   - full primary (and secondary) parent;
   - inspirations;
+  - each shown candidate's evaluation, next to its code;
   - visible artifacts (text; binary ones are named but not shown);
   - feedback;
+  - for multi-objective tasks, the `Objectives` section (§8.6), in both modes and never truncated;
+  - for `explore` packets, the latest archive summary (§14);
   - the response contract.
 
   It contains no references the proposer must open.
+- **Evaluations of shown candidates.** Every candidate a packet shows comes with its development evaluation:
+  - the score in task units (the combined score for multi-objective tasks), with the direction;
+  - the outcome;
+  - objective values (multi-objective tasks);
+  - visible metrics;
+  - feedback.
+
+  The primary parent's is at the top of `feedback.md` and has its full feedback. The secondary parent's and each
+  inspiration's are in `evaluations.md` (inline: after the candidate's code), with feedback cut to 1,000 characters.
+  The plan up to revision 6 showed other candidates as bare code. In the Phase 3 development matrix this hid the
+  clue in `k-module` that a zero-scoring program carries. OpenEvolve and Shinka prompts show these scores.
+  Development scores are not secret: the operator's reports show them, and `private` metrics are never shown.
+- **Duplicates.** The contract line tells proposers that a copy of an evaluated candidate is a duplicate (§8.4) and
+  uses up the proposal.
 - **Size budget:** the prompt must fit in `max_prompt_bytes` (§7.3). If it doesn't, content is dropped or shortened
   in this order:
-  1. lowest-ranked inspirations;
-  2. oldest run notes;
+  1. lowest-ranked inspirations, with their evaluations;
+  2. oldest run notes, then the archive summary;
   3. context files, truncated with a marker;
   4. visible artifacts;
-  5. feedback.
+  5. the secondary parent's feedback, then the primary's feedback.
 
   Parents are never truncated. If the prompt still does not fit, **the packet is not issued**: `ask` reports
   `packet_too_large` for that slot (exit 12), consumes no budget, and records an event.
@@ -359,7 +380,9 @@ content.
   notes/<nid>.md        # immutable run notes, with their sha256 in the note_added event
   candidates/<id>/files/…                                    # immutable content (written before commit)
   launches/<lid>/{result.json, stdout.log, stderr.log, exec_log.txt, artifacts/, exec_out/}
-  attempts/<aid>/{prompt.md, response.txt, usage.json, proposer.log}
+  attempts/<aid>/{prompt.md, response.txt, usage.json, proposer.log}   # a managed message response is its submission
+  submissions/<sid>/{response.txt | files/…, summary.md}    # raw tell submissions, before region restoration
+  proposer.toml         # the effective proposer of the latest `run`; run.toml stays as frozen
   best -> .best/<version>/{files/…, best.json}             # switched atomically; the previous version is kept
   final.json            # written only by finalize and verify
   report.md, index.md, manifest.json                        # from `report`
@@ -421,7 +444,10 @@ on the types and domain fields, not on the layout of `changes`. The types are:
 - **Packets and attempts:** `packet_issued`, `packet_too_large`, `lease_renewed`, `packet_abandoned`,
   `attempt_started`, `attempt_finished`, `submission_received`, `candidate_injected`, and `packet_resolved` (packet,
   outcome and reason, for every terminal outcome, including `lease_expired` and `cancelled`).
-- **Research context:** `note_added` (note ID, sha256, size, author, and optional usage).
+- **Runner and auxiliary calls:** `proposer_configured`, `runner_failed`, `auxiliary_failed` (purpose, attempt,
+  reason), `diverse_seed_planned` (with its attempt), `promotion_decided`.
+- **Research context:** `note_added` (note ID, sha256, size, author, optional usage, and the auxiliary attempt that
+  wrote it).
 - **Candidates and launches:** `candidate_created`, `claim_acquired`, `claim_reclaimed`, `launch_started`,
   `launch_finished`, `candidate_outcome`, `product_recorded`.
 - **Archive:** `admitted`, `evicted`, `migrated`, `front_entered`, `front_left`.
@@ -601,9 +627,13 @@ f+1)` with no owner, marked `orphaned` until a process acquires it.
 - **Retries:** a retry reserves one more launch at retry time. If none is available, the candidate's outcome is
   `error: retry_budget_exhausted`.
 - **Cost threshold:** when observed counted cost reaches `cost_usd`, the run moves to `stopping`. When `cost_usd > 0`
-  and usage is `missing`, `unknown_cost = "stop"` moves the run to `stopping` with reason `unknown_cost`.
+  and a usage record's cost is unknown (usage `missing`, or reported without a cost, other than `not_applicable`),
+  `unknown_cost = "stop"` moves the run to `stopping` with reason `unknown_cost`.
   - Counted cost covers proposer attempts, bridge and auxiliary calls (§7.5), and evaluator-reported usage.
   - In-flight calls can overshoot the threshold. This is documented, and the overshoot is reported.
+  - Only costs whose basis is in `cost_bases` count. `status` warns when usage reports cost under other bases, which
+    the threshold cannot stop on.
+  - `run` refuses a Headless proposer unless `cost_usd > 0` or the operator passes `--no-cost-limit`.
 - **`extend`:** raises limits (an event is recorded); limits are never lowered. A run that a raised limit drained
   or stopped becomes `active` again (§5.2).
 - **Notes** use no budget, but a run holds at most 1,000 notes of at most 64 KiB each. Usage reported with a note
@@ -751,11 +781,11 @@ A committed row whose content is missing is impossible under this ordering. If i
 | `ask <run>` | Run `active`; B1 and B5 capacity; evaluation budget for every leased packet plus one (§5.3); prompt fits | Immutable packet and workspace; `issued += 1`; lease; selection decision logged | 4, 10, 12 |
 | `inject <run> <dir>` | Run `active`; B1 capacity; evaluation budget as for `ask`; `dir` holds exactly the `candidate.paths` | A packet with operator `inject` and `issued += 1`; the content goes through the files-mode reading rules (§4.5, steps 1–4), the protected-region check against the primary seed, `max_bytes`, identity and duplicate detection; then the same claim, evaluation and admission as `tell`. An optional `--note-file` is recorded as a note linked to the packet | 3, 4, 10 |
 | `note add <run> <file>` | Run not `sealed` or `failed`; UTF-8 Markdown ≤ 64 KiB | Immutable `notes/<nid>.md`; `note_added` event with sha256, author and optional usage; rendered into packets issued afterwards | 3, 4, 10 |
-| `renew <run> <p>` | Packet `leased` and unexpired; run `active`, `draining` or `stopping` | `lease_expires` extended | 10, 11 |
+| `renew <run> <p>` | Packet `leased` and unexpired; run `active`, `draining` or `stopping` | `lease_expires` = max(current, now + `--by`): a floor that never stacks or shortens, so a retry is harmless and a dead holder's lease expires within one renewal period | 10, 11 |
 | `tell <run> <p>` | Packet known | Exactly one committed outcome, or `in_progress`, or a replay of the stored outcome; correct budget changes. Without `--no-wait`, also evaluates orphaned claims | 9, 11 |
 | `abandon <run> <p>` | Packet known | Terminal `abandoned`, or the stored outcome | 11 |
 | `work <run>` | Run not `sealed` or `failed` | Evaluates unowned claims until none are left (`--follow` keeps watching until the run is `stopped`) | 10 |
-| `run <run>` | Run `active`; `run.lock` free; proposer preflight passed | Loops until the run drains or stops; leaves the run `stopped` and recoverable | 7, 8, 10 |
+| `run <run>` | Run `active` (or `draining`, to finish its leased packets); `run.lock` free; an unattended proposer (an in-session run needs `--proposer`); for Headless, `budget.cost_usd > 0` or `--no-cost-limit`; proposer preflight passed | Loops until the run drains or stops; leaves the run `stopped` and recoverable. A packet too large for the prompt is skipped (§4.4); 10 in a row exit 12. Any failure other than a limit, the cost threshold or an operator stop (`stop`, SIGINT, SIGTERM) cancels the running calls (still counted), leaves their packets leased and the run as a crash would, records `runner_failed` and exits non-zero; a later `run` resumes it | 7, 8, 10, 12 |
 | `stop <run>` | Run `active`, `draining` or `stopping` | `stopping`, then `stopped` within `stop_grace` plus the kill timeout | 10 |
 | `extend <run>` | Run `active`, or `draining` or `stopped` because of a limit | Limits raised; `active` again if the raised limit drained or stopped the run | 10 |
 | `finalize <run>` | Run `stopped`; `[final]` present; final runtime available | Run `sealed` **before** any final launch; final attempts recorded; development ranking unchanged | 3, 10 |
@@ -815,12 +845,15 @@ eval_identity = sha256(canonical JSON of {
   - `weighted`: `score = Σ wᵢ nᵢ / Σ wᵢ`.
   - `chebyshev`: `score = 1 − maxᵢ (wᵢ / maxⱼ wⱼ)(1 − nᵢ)`. Unlike a weighted sum, it can reach every point of a
     non-convex front.
-  - `lexicographic`: with `R = 1/combine_resolution`, round each `nᵢ` down to a level `Lᵢ = ⌊nᵢ R⌋`, order the
-    objectives by priority, and encode `score = Σₖ L₍ₖ₎ (R+1)^(m−1−k) / (R+1)^m` for `k = 0..m−1`. With `m ≤ 4` and
+  - `lexicographic`: with `R = 1/combine_resolution`, round each `nᵢ` down to a level `Lᵢ = ⌊nᵢ R⌋` (computed
+    exactly, in rational arithmetic, from the clipped value and the bounds), order the objectives by priority, and
+    encode `score = Σₖ L₍ₖ₎ (R+1)^(m−1−k) / (R+1)^m` for `k = 0..m−1`. With `m ≤ 4` and
     `R ≤ 1,000` the numerator is an exact integer in a double, and dividing every score by the same constant keeps
     distinct levels distinct and in order, so comparing scores compares the levels in priority order.
 
   The score always lies in [0, 1] and is maximized; thresholds, `target`, ranking and exports all use it.
+  Per-instance scores (`instances`) keep the direction of the primary objective (priority 1 for `lexicographic`,
+  otherwise the first declared), which reports state.
 - **Screening** (non-ranking stage `s` with threshold `t`) passes only if the stage is valid and:
   - for maximize, `score ≥ t`;
   - for minimize, `score ≤ t`.
@@ -917,9 +950,9 @@ run --rm --network none --read-only --pids-limit 512 --memory <mb>m --cpus <n> \
 |---|---|---|
 | `python-function` | split | `execute` runs the candidate in a child `python -I` process. The harness serves any oracle calls over a pipe and counts them in the parent. The child writes JSON outputs to `{exec_out}`. `score` validates and scores them |
 | `external` | split | `execute` builds offline and runs the candidate binary through a fixed harness. `score` checks outputs against a reference recomputed from seeded inputs |
-| `prompt` | single | No candidate code runs. Model calls go through Headless `--allow none`, and their usage is returned in `result.json.usage` |
+| `prompt` | single | No candidate code runs. Model calls go through a tool-free Headless agent (Claude or Codex `--allow none`, or OpenCode v2 through the no-tools wrapper, §7.3), and their usage is returned in `result.json.usage`. An answer the candidate's prompt made malformed is `valid: false` with feedback, not an evaluator `error` |
 | `model-discovery` | split | For discovering laws and models from data (SLDAgent; see [`references/openevolve/examples/sldbench/`](references/openevolve/examples/sldbench/)). The candidate `law.py` defines `expression(X, theta)` and `fit(X, y) -> theta`. `execute` calls `fit` on the fit split under a time limit and writes predictions; `score` computes the error on a split that **tests extrapolation**, not a random one, and returns per-group `instances`. The held-out final is a disjoint regime |
-| `judge` (component, v1) | used inside `score` | An LLM judge for qualities a formula cannot capture: simplicity, whether the code matches its docstring, cheating such as enumerating every object (the bijection study). The rubric and the pinned judge model live in an `inputs` file, so they are part of the evaluation identity. Calls go through Headless `--allow none`, their usage is returned in `result.json.usage`, and the judge's outputs become gates or metrics, never the whole score. Judges are nondeterministic, so tasks that use one set `repeats ≥ 3` |
+| `judge` (component, v1) | used inside `score` | An LLM judge for qualities a formula cannot capture: simplicity, whether the code matches its docstring, cheating such as enumerating every object (the bijection study). The rubric, the pinned judge model, the Headless binary's SHA-256, and the SHA-256 of the judge's prompt template and of the no-tools wrapper live in an `inputs` file, so they are all part of the evaluation identity; a call whose template or wrapper no longer matches its pin fails. The submission reaches the judge as one JSON string, with the instructions restated after it, so the code cannot pose as instructions. Calls go through a tool-free agent (as for `prompt`), their usage is returned in `result.json.usage`, and the judge's outputs become gates or metrics, never the whole score. A malformed judge answer fails closed (the gate is false). The judge's timeout plus Headless's kill margin, a 3 s termination grace and 30 s for the scorer must fit in `score_timeout`. Judges are nondeterministic, so tasks that use one set `repeats ≥ 3`; the acceptance task ships traps that pass the exact check and must be rejected by the judge |
 
 Each template ships with a negative control and with adversarial hooks for `validate --adversarial` (§6.7). In the
 split templates, `execute` reports a candidate's failure on stderr and exits non-zero, and `score` returns
@@ -1005,8 +1038,9 @@ were blocked. The candidates:
 2. For each packet, the orchestrator hands off to a subagent with this fixed prompt:
 
    > *Work only in `<workspace>`. Read `packet.md` there and follow it. Write the complete candidate files into
-   > `response/files/` and a short summary into `response/summary.md`. Read only files inside the workspace. Run
-   > `<self_check>` if it is given; run no other evaluator. Reply with one line when done.*
+   > `response/files/` and a short summary into `response/summary.md`. Read only files inside the workspace. If
+   > `packet.md` offers a self-check, run `asta evolve self-check <run> <id>`; run no other evaluator. Reply with
+   > one line when done.*
 
    Without subagents, the orchestrator processes packets one at a time itself.
 3. `asta evolve tell <run> <id> --json` for each packet. Only the outcome JSON is kept in context.
@@ -1043,13 +1077,13 @@ concurrency = 2
 max_prompt_bytes = 0       # 0 = take it from the capability matrix
 ```
 
-**Capability matrix** (Headless 0.7.0; the preflight checks these):
+**Capability matrix** (Headless 0.7.0, and the 0.7.1 fork for OpenCode v2; the preflight checks these):
 
 | Agent | `--allow none` | `--output-schema` | What read-only allows | Prompt transport | `--docker` | Billing policy |
 |---|---|---|---|---|---|---|
 | `claude` | Yes: local one-shot, Claude Code ≥ 2.1.299, not with `--docker` or `--session` | Yes, local one-shot | Read, Grep, Glob, LS, WebFetch, WebSearch (host-wide) | stdin | Yes | Yes |
 | `codex` | Yes: local one-shot, not with `--docker`, `--session` or `--profile` | Yes, local one-shot | Read-only sandbox plus web search | stdin | Yes | Yes |
-| `opencode` | **No** | **No** | `read`, `webfetch`, `websearch`, `codesearch` allowed (host-wide); edit, bash and task denied | **argv** (≤ 120,000 bytes, below Linux's 128 KiB per-argument limit; visible in process lists) | Yes | No (native auth) |
+| `opencode` | **No** | **No** | v1: `read`, `webfetch`, `websearch`, `codesearch` allowed (host-wide); edit, bash and task denied. v2 (fork, `--standalone`): `read`, `glob`, `grep`, `webfetch`, `websearch` (host-wide); every other action, Code Mode included, denied | **argv** (≤ 120,000 bytes, below Linux's 128 KiB per-argument limit; visible in process lists) | Yes | No (native auth) |
 | `pi`, `cursor`, `antigravity` | No | No | Agent-specific | argv | Yes | No |
 | `gemini` | No | No | Plan mode | stdin | Yes | No |
 | `acp` | No | No | Backend-specific | stdin | Yes | No |
@@ -1073,8 +1107,13 @@ configured value above an agent's limit is rejected.
 - the Headless version (≥ 0.7.0) and SDK protocol;
 - the native agent binary and its version (Claude ≥ 2.1.299 for `none`);
 - Docker availability for the contained profile;
+- OpenCode v2 needs a Headless that advertises the `opencode-v2` capability (the fork, 0.7.1). Upstream 0.7.0
+  passes v1-only flags, and v2's shared background service ignores the permissions Headless supplies, so
+  `--allow read-only` would not hold;
+- a contained OpenCode without the `opencode-docker-auth-seed` capability is recorded as API-key-only;
 - `acp` has a backend;
-- `--print-command --json` for the chosen combination (this does not run the agent).
+- `--print-command --json` for the chosen combination, with the attempt's container-name arguments (this does not
+  run the agent).
 
 **Exact option mapping** (a tested contract):
 
@@ -1088,6 +1127,7 @@ configured value above an agent's limit is rejected.
 | JSON schema (claude or codex, message × cooperative) | `output_schema=<path>` | `--output-schema` |
 | workspace | `work_dir=` | `--work-dir` |
 | contained | `docker=True` | `--docker` |
+| container name (contained) | `docker_args=["--name=<name>"]` | `--docker-arg --name=<name>` (two arguments; Headless rejects `--docker-arg=…`) |
 | `timeout` | `timeout_seconds=<int>`, `process_timeout_seconds=<timeout + 30>` | `--timeout <s>`; plus an outer kill at timeout + 30 s |
 | usage | `usage=True` → `RunResult.usage` | `--usage` (the last stdout line is JSON) |
 | `billing` | `env={"HEADLESS_BILLING": …}` (`run()` has no billing argument in v0.7.0) | `--billing <policy>` |
@@ -1097,7 +1137,22 @@ configured value above an agent's limit is rejected.
 (`OPENCODE`, `OPENCODE_SESSION_ID`, `OPENCODE_TERMINAL`, `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`). OpenCode applies the
 user's `default_agent` to `opencode run`; a user's `plan` agent refuses to write code, so each OpenCode workspace
 gets an `opencode.json` that pins the `build` agent. Headless's permissions (`OPENCODE_CONFIG_CONTENT`) still take
-precedence over it.
+precedence over it. A contained worker runs with only the filtered environment (its own `os.environ` is replaced),
+because the SDK merges `os.environ` into any environment it is given; it stages only named authentication files
+(OpenCode v1: `.local/share/opencode/auth.json`; v2 keeps logins in its database, which is never copied). An
+operator may wrap a cooperative agent's executable with the fork's `HEADLESS_AGENT_BIN` (for example a bubblewrap
+script); Headless refuses it with `--docker`, and contained workers drop it. Headless's `run_cli` stops an agent with
+SIGTERM to its process group, then SIGKILL after a 3 s grace.
+
+**OpenCode no-tools wrapper.** For evaluator, judge and tool-free proposer calls on OpenCode v2 (which has no
+`--allow none`), the engine ships `templates/opencode_no_tools.py`, used as `HEADLESS_AGENT_BIN`. For `run` it starts
+a private `opencode serve` on a port the server chooses, with a random password passed in the environment, an empty
+`XDG_CONFIG_HOME` (the data directory, which holds v2 logins, is unchanged), project and Claude Code configuration
+disabled, sharing off, and deny-everything permissions with `tool.use`, `mcp.use`, `plugin.use`, `skill.use` and
+`websearch.use` deny policies appended last. Before it sends a prompt it checks that the server is its own child, is
+alive, refuses an unauthenticated request, loaded only the wrapper's configuration and lists the requested model;
+any failure exits 86 before dispatch, with no fallback to another server. It sets a fixed session title, which skips
+OpenCode's separate title-generation call. This is tool and configuration isolation, not host confidentiality.
 
 **Billing**
 
@@ -1114,6 +1169,9 @@ precedence over it.
 
 - Headless non-zero exits, timeouts and empty final messages are retried, up to `attempts_per_packet`.
 - **Parse failures are not retried.** They are the packet's outcome, so the failure rate stays visible.
+- While a call runs, the runner renews its packet's lease when less than half of `budget.lease` is left.
+- A cancelled call's worker gets SIGTERM and 5 s, longer than the SDK's own 2 s cleanup, before SIGKILL, so the
+  SDK can end Headless's separate process group.
 
 **Concurrency** defaults to 2. This is a conservative starting point, not an empirically tuned value. A soak test
 (§15) must pass before a higher default ships.
@@ -1229,11 +1287,16 @@ tasks. On top of that:
   other ranked candidate dominates (at least as good on every objective, better on one). Of two candidates with equal
   vectors, the older is on the front. The front holds at most `search.front_capacity` (default 64) members. Beyond
   that, the member with the smallest crowding distance leaves (the extremes of each objective never do; on a tie, the newer
-  member leaves). Changes are `front_entered` and `front_left` events, and the front is a pure function of the
-  committed candidates, so replay reproduces it.
+  member leaves). Every ranked candidate records `on_front` (true or false) once, at commit. Every membership
+  change, including the committed candidate's own entry, is a `front_entered` or `front_left` event, so the events
+  alone rebuild the front, and the front is a pure function of the committed candidates, so replay reproduces it.
 - **Inspirations from the front** (`search.front_inspirations`, on by default for multi-objective tasks): the third
   inspiration slot is drawn from the front. The draw is weighted towards members that do best on the objective where
-  the parent is weakest, using the packet's RNG stream. This is the mechanism the AlphaEvolve white paper gives for
+  the parent is weakest, using the packet's RNG stream. If the drawn member already holds a later slot, it moves up
+  and no slot is lost.
+- **Proposers see the trade-off.** Packets (both modes) and the exported engines' task message carry an
+  `Objectives` section, never truncated: the combination and its rule, each objective's name, direction, bounds and
+  weight or priority, and the parent's raw values (marking clipped ones). This is the mechanism the AlphaEvolve white paper gives for
   why optimizing several metrics helps even one target metric: high-performing programs that are good in different
   ways diversify the prompt.
 - **Front operations.** `best --front`, `verify --front` and `finalize --front` (within `final_evaluations`), and
@@ -1278,8 +1341,9 @@ is flagged in `status`, `best` and reports.
   - the final identity is computable.
 - **Sequence:**
   1. A transaction moves the run to `sealed`. No `ask`, `tell`, `work` or `extend` afterwards.
-  2. Choose up to `--k` (default 1) top ranked candidates, or the Pareto front with `--front`. With none:
-     `final.json` gets an attempt with `status: no_ranked_candidates`; exit 3.
+  2. Choose up to `--k` (default 1) top ranked candidates, or the Pareto front with `--front`, inside the sealing
+     transaction (`--k` with `--front` is a usage error, exit 2). With none: `final.json` gets an attempt with
+     `status: no_ranked_candidates`; exit 3.
   3. Run each candidate's final plan within `final_evaluations`. If the budget runs out, the remaining candidates get
      `outcome: budget_exhausted`.
   4. Record the attempt with `dataset_version` and `final_identity`.
@@ -1297,7 +1361,9 @@ is flagged in `status`, `best` and reports.
 - **Preconditions:** `final.kind = "verify"`; the run is not `failed`; the final runtime is available; the final
   identity is computable. Refused with exit 3 for `heldout` tasks, whose final data must stay hidden until sealing.
 - **Selection:** `--k` (default 1) top ranked candidates, `--front` (the Pareto front of a multi-objective task), or
-  explicit `--candidate` IDs, or `--products` (the producers of the best product per key).
+  explicit `--candidate` IDs, or `--products` (the producers of the best product per key); combining them is a usage
+  error (exit 2). The selection is made inside the attempt's opening transaction, so a concurrent commit cannot
+  leave it stale.
 - **Budget:** launches come from `final_evaluations`; when it runs out, the remaining candidates get
   `outcome: budget_exhausted`.
 - **Concurrency:** verify launches count towards B6 like any launch, and use claims and fences like evaluations, so
@@ -1323,12 +1389,13 @@ is flagged in `status`, `best` and reports.
 | `verify` final | `verify` | Never exported; `import` then `verify` | Same |
 | Several seeds (`candidate.seeds`) | Yes | `database.island_initial_programs` (seed *i* → island *i*; island 0 holds the primary seed and must be `null` there); `num_islands` is raised to seeds + 1 when needed, which `export.json` records ([`config.py`](references/openevolve/openevolve/config.py), `validate_island_initial_programs`) | **Rejected** (`shinka_run` takes one initial program) |
 | Injections and notes | Yes | Not exported (native loop only) | Same |
-| Multi-objective tasks | Yes (§8.6) | The engine's combined score is `combined_score`, and the objectives are `task_<name>` metrics. `--mo-features` also makes the objectives MAP-Elites `feature_dimensions`, the pattern of OpenEvolve's [`background_blur`](references/openevolve/examples/background_blur/README.md) example. The front, front inspirations and Pareto selection are **not preserved**; `import` recomputes the front | The combined score is `combined_score` and the objectives are `public` metrics; front features as for OpenEvolve |
+| Multi-objective tasks | Yes (§8.6) | The engine's combined score is `combined_score`, and the objectives are `task_<name>` metrics. `--mo-features` also makes the objectives MAP-Elites `feature_dimensions`, the pattern of OpenEvolve's [`background_blur`](references/openevolve/examples/background_blur/README.md) example; a child that is not ranked then carries each objective's worst bound as a placeholder, which `import` ignores. The front, front inspirations and Pareto selection are **not preserved**; `import` recomputes the front | The combined score is `combined_score` and the objectives are `public` metrics. `--mo-features` is **rejected**. The front is not preserved; `import` recomputes it |
 | `instances`, `fingerprint`, `products` | Yes | `instances` as visible `task_` metrics when few (≤ 16); fingerprints and products are not exported, so imported runs have no catalogue | Same |
-| Budget units | §5.3 | `max_iterations` = proposals; no evaluation budget (documented) | `num_generations` = proposals; resampling recorded (§17) |
-| Cost threshold and provenance | §5.3 | Bridge usage, with full provenance | **Financial fidelity unsupported** natively. The shim (§10.5) records provenance in a sidecar; Shinka's own cost cap is not mapped from `cost_usd` |
-| Billing policy | §7.3 | Enforced by the bridge | Enforced by the shim |
-| History completeness | Complete | Complete only with the evolution trace and its failures file, and with the embedding novelty check off (§10.4) | Complete with the `attempt_log` table (§10.6) |
+| Budget units | §5.3 | `max_iterations` = proposals; no evaluation budget (documented) | `num_generations` = proposals + 1, because Shinka counts the seed as generation 0; resampling recorded (§17) |
+| Islands | §8 | `num_islands` from `search.islands` | `db.num_islands` from `search.islands`; Shinka's island copies are dropped on `import` |
+| Cost threshold and provenance | §5.3 | Bridge usage, with full provenance | **Financial fidelity unsupported** natively. The export refuses a Headless proposer without `cost_usd > 0` unless `--no-cost-limit`; the shim (§10.5) enforces the threshold and records provenance in a sidecar; Shinka's own cost cap is not mapped from `cost_usd` |
+| Billing policy | §7.3 | Enforced by the bridge | Enforced by the shim. Claude with `billing = "api"` is rejected, because Shinka removes `ANTHROPIC_API_KEY` before calling the shim |
+| History completeness | Complete | Complete only with the evolution trace and its failures file, and with the embedding novelty check off (§10.4) | Complete only when every generation 1..N has a program or a recorded failure, every call is joined to the sidecar, every generation used the pinned route, and every output file was read safely (§10.6) |
 | Resumable after import | — | No | No |
 
 ### 10.2 `export --to openevolve`
@@ -1347,7 +1414,10 @@ All OpenEvolve paths below are relative to [`references/openevolve/`](references
   `eval-once`. The engine's evaluation of each candidate is kept in `evaluations/<candidate identity>.json`, for
   `import`. The mapping:
   - **valid ranked:** `{"combined_score": fitness, **{"task_" + k: v for numeric visible metrics}}`;
-  - **any other outcome:** `{"combined_score": 0.0, "error": "<outcome>:<reason>"}`. OpenEvolve's
+  - **any other outcome:** `{"combined_score": 0.0, "error": "<outcome>:<reason>"}`, plus, for a multi-objective
+    task, each `task_<objective>` set to its worst bound (OpenEvolve's MAP-Elites `feature_dimensions` require them;
+    `import` ignores them for rows that are not ranked). An exception inside `evaluate()` becomes
+    `error:evaluator_exception: …` with the same placeholders. OpenEvolve's
     `is_failed_evaluation` ([`openevolve/utils/metrics_utils.py`](references/openevolve/openevolve/utils/metrics_utils.py))
     treats any non-numeric `error` value as a failure, and `ProgramDatabase._program_rank_key`
     ([`openevolve/database.py`](references/openevolve/openevolve/database.py)) ranks failures below every valid
@@ -1356,19 +1426,24 @@ All OpenEvolve paths below are relative to [`references/openevolve/`](references
     nor `import` uses it.)
   - **Artifacts** (shown to OpenEvolve's prompts): `feedback`, `outcome`, and the visible metrics only.
 
-  Reserved names are never overwritten: task metrics always carry the `task_` prefix, and validation rejects
-  colliding keys.
+  Reserved names are never overwritten: task metrics always carry the `task_` prefix, validation rejects colliding
+  keys, and objectives are written last, so no metric or instance can replace `task_<objective>`.
+- **Evaluator usage.** Every evaluation, including a timed-out, unreadable or failed one, appends a row to
+  `evaluation-usage.jsonl` (usage from finished launches, or one `missing` record per interrupted launch), which the
+  bridge and `import` count. `eval-once` stops at the plan's worst case; `evaluator.timeout` is that plus 60 s, so the
+  row is written before OpenEvolve gives up; `export.json` records both under `timeouts`.
 - `config.yaml`, with only keys OpenEvolve's dataclasses define ([`openevolve/config.py`](references/openevolve/openevolve/config.py)):
   - `max_iterations` = proposals, `checkpoint_interval`, `random_seed`;
   - `max_code_length` ≥ `candidate.max_bytes`. The default of 10,000 characters would otherwise reject children; the
     check runs in `openevolve/process_parallel.py` before evaluation;
   - `database.num_islands`, `database.island_initial_programs` (seeds), and `database.embedding_model: null`, so
     the embedding novelty check, whose rejections are logged nowhere, stays off;
-  - `evaluator.timeout` ≥ the full plan's worst-case duration;
+  - `evaluator.timeout` = the full plan's worst-case duration + 60 s;
   - `evaluator.parallel_evaluations`, `evaluator.cascade_evaluation: false` (the default is `true`), and
     `evaluator.max_retries: 0`, because the engine retries evaluator failures itself;
   - `enforce_evolve_blocks: true` for evolve-block candidates;
-  - `prompt.system_message` (from the description and the objective);
+  - `prompt.system_message` (from the description, the objective and the declared objectives; engine-neutral, and
+    shared with the Shinka export);
   - `evolution_trace: {enabled: true, format: jsonl, include_code: true, include_failures: true, output_path:
     <out>/evolution_trace.jsonl}`;
   - `llm.*` according to `--llm`.
@@ -1378,8 +1453,12 @@ All OpenEvolve paths below are relative to [`references/openevolve/`](references
   dataclasses (§10.7).
 - `run.sh`: runs the bridge's preflight and starts the bridge if needed, runs OpenEvolve, then `import`. It imports
   even when OpenEvolve exits 1 because no iteration produced a program, and then exits 1 too.
-- `export.json`: capabilities, the fidelity notes from §10.1, the source spec hash, the evaluation identity, and the
-  proposer and budget settings the bridge uses.
+- `export.json`: capabilities, the fidelity notes from §10.1, the source spec hash, the evaluation identity, the
+  timeouts, and the proposer and budget settings the bridge uses.
+
+**Cost gate.** With `--llm headless`, export refuses without `budget.cost_usd > 0` unless `--no-cost-limit` (exit 7,
+as for native `run`); the flag is recorded in `export.json` (also as `budget.no_cost_limit`, which the bridge reads),
+and `bridge openevolve` itself refuses to spend without a threshold or the flag.
 
 **`--llm` choices:**
 
@@ -1437,7 +1516,12 @@ All OpenEvolve paths below are relative to [`references/openevolve/`](references
     `error` when the LLM call itself failed;
   - an ID map (`import.json`) and any unresolved parents;
   - attempts and usage from the bridge, joined to iterations by prompt hash; identical prompts are paired in order
-    of creation.
+    of creation. Corrupt or malformed bridge and evaluator-usage lines count as `missing` usage, never as zero;
+  - a program's own `operator` key when it names an engine operator (the Shinka import uses this), otherwise the
+    mapping from OpenEvolve's mode.
+- **Reads safely:** stored evaluations through link-refusing, size-capped reads; unreadable ones are listed in
+  `import.json` (`unreadable_evaluations`). A multi-objective task whose ranked programs lack their objectives is
+  refused (exit 3) before the run exists.
 - **Record level:** `finalizable` if `[final]` exists, otherwise `inspectable`. The run is `stopped` with reason
   `imported`; `ask`, `inject` and `extend` refuse with exit 10. If the task's evaluator changed since the export,
   `finalize` and `verify` refuse with exit 6.
@@ -1464,25 +1548,43 @@ All Shinka paths below are relative to [`references/ShinkaEvolve/`](references/S
     script exits 0 whenever it wrote both files (Shinka rejects a non-zero exit with `correct: true`).
 - `shinka.yaml`, in the `evo`/`db`/`job` sections that `shinka_run` reads; it rejects unknown keys
   ([`shinka/cli/run_config.py`](references/ShinkaEvolve/shinka/cli/run_config.py)):
-  - `evo.llm_models: ["headless/<agent>@<model>?effort=<e>"]`;
+  - `evo.llm_models: ["headless/<agent>@<model>?effort=<e>"]`; the model is always pinned (export refuses an empty
+    model, exit 2);
   - `evo.embedding_model: null`, `evo.use_text_feedback: true`;
-  - `evo.num_generations` = proposals, also passed as the required `--num_generations` flag, which overrides it;
+  - `evo.num_generations` = proposals **+ 1**, also passed as the required `--num_generations` flag, which overrides
+    it. Pinned Shinka caps generations with `range(num_generations)` and the seed is generation 0;
+  - `db.num_islands` = `search.islands`;
   - `job.time` ≥ the plan's worst case (Slurm-style; a per-evaluation timeout);
+  - `job.eval_env_passthrough` = exactly `evaluation.pass_env` (Shinka otherwise removes credentials from the
+    evaluator's environment);
   - `evo.max_api_costs` only if `--shinka-max-api-costs` is given explicitly (Shinka's own semantics; documented).
+- `shim.toml` (the policy) and `export.json`.
 - `run.sh`: sets `SHINKA_HEADLESS_COMMAND="universal-evolve shim headless --policy <export>/shim.toml --"` and
-  `SHINKA_HEADLESS_TIMEOUT` from the proposer timeout.
+  `SHINKA_HEADLESS_TIMEOUT` = the proposer timeout + 305 s (Headless's 30 s kill margin, 240 s for the shim's
+  preflight, and 35 s for shutdown), recorded in `export.json`.
+
+**Refusals at export:** a Headless proposer without `budget.cost_usd > 0` unless `--no-cost-limit` (exit 7, recorded
+in `export.json` and the policy); `--mo-features`, Claude with `billing = "api"`, and the task kinds in §10.1 (exit 3).
 
 **`universal-evolve shim headless`** receives Shinka's fixed argument shape (`<agent> --prompt-file P --work-dir W --allow
 read-only --usage [--model M] [--reasoning-effort E]`), then:
 
-1. Rewrites `--allow` according to §7.3: `none` for Claude and Codex in the cooperative profile; read-only plus Docker
-   for the contained profile.
-2. Replaces `--work-dir` with a fresh empty workspace outside the project tree.
-3. Sets `HEADLESS_BILLING`.
-4. Enforces `max_prompt_bytes`.
-5. Runs the real `headless`.
-6. Passes stdout through unchanged (Shinka requires the last line to be JSON with a `usage` object), and copies the
-   usage line to `usage-sidecar.jsonl`, keyed by the prompt file name.
+1. Refuses any agent, model or effort other than the pinned route, including a call without `--model` (exit 7).
+2. Rewrites `--allow` according to §7.3: `none` for Claude and Codex in the cooperative profile, **without**
+   `--output-schema` (Shinka applies SEARCH/REPLACE blocks or fenced code, not the engine's JSON); read-only plus
+   Docker for the contained profile, with a named container.
+3. Replaces `--work-dir` with a fresh empty workspace outside the project tree.
+4. Sets `HEADLESS_BILLING`.
+5. Enforces `max_prompt_bytes` (exit 12) and the cost threshold, counting the evaluator usage journal (exit 4 for
+   `cost_limit` or `unknown_cost`).
+6. Runs the real `headless` in its own session. On its own deadline (timeout + 30 s, exit 124) or on SIGTERM, SIGINT or
+   SIGHUP (exit 128 + signal), it sends SIGTERM to Headless's process group, waits 5 s, removes the named container,
+   then sends SIGKILL. A call that cannot finish within Shinka's remaining timeout is refused before it starts
+   (exit 75). Cancelled and timed-out calls have `missing` usage.
+7. Passes stdout through unchanged (Shinka requires the last line to be JSON with a `usage` object), and copies the
+   usage line to `usage-sidecar.jsonl`, keyed by the SHA-256 of the prompt (line endings normalized to `\n`). A
+   `missing` row is written before dispatch, so a crash is never free; refusals also write rows. Corrupt sidecar or
+   evaluator-usage lines count as `missing`.
 
 The shim also answers `--check`, which Shinka uses to test availability. Shinka builds the argument list in
 [`shinka/llm/providers/headless.py`](references/ShinkaEvolve/shinka/llm/providers/headless.py): it writes each prompt
@@ -1504,9 +1606,20 @@ generations.
   - the `gen_<N>/attempts/novelty_<i>/resample_<j>/patch_<k>/` folders (`llm_response.txt`, `patch.txt`,
     `metadata.json`, `headless_prompt.md`), for physical attempts;
   - the shim sidecar, for usage provenance.
-- **Writes:** `history_complete = true` when `attempt_log` is present. Without the sidecar, usage stays
-  `null`/`missing` rather than Shinka's zeros. Multi-objective objectives come back from the `public` metrics, and the
-  front is recomputed.
+- **Reads safely:** every output file through descriptor-relative reads that refuse links, capped at 16 MiB (the
+  sidecar at 256 MiB); the database must not be a link. Unsafe files are listed in `skipped_files`.
+- **Island copies:** rows whose metadata marks an island copy or spawn are dropped, and parents are mapped back to the
+  original program (`island_copies` in `import.json`). Candidates are imported parents first.
+- **Outcomes:** for `correct = false`, the outcome and reason come from the stored evaluation
+  (`evaluations/<identity>.json`; invalid, screened-out, error or timeout); without one, `error`. Failed proposals:
+  `llm_output_invalid` and `patch_apply_failed` are `parse_failed`, everything else `error`.
+- **Usage:** joined from the sidecar. A generation without a recorded call gets a `missing` usage record; without the
+  sidecar, usage stays `null`/`missing` rather than Shinka's zeros.
+- **Writes:** `history_complete = true` only when every generation 1..N has a program or a recorded failure, every
+  call joined the sidecar, every generation used the pinned route, every file was read safely and the evaluator is
+  unchanged; otherwise the reasons are listed. The run is built under a temporary name and renamed at the end, so a
+  failed import leaves nothing. `--task` must name the exported task. Multi-objective objectives come back from the
+  `public` metrics, and the front is recomputed.
 
 ### 10.7 Fidelity checks (release gates)
 
@@ -1516,12 +1629,14 @@ checks:
 
 1. **Configuration.** Generated configurations load in each engine's own loader. OpenEvolve's loader drops unknown
    keys silently, so the check also compares every generated key with the fields of the pinned dataclasses in
-   `openevolve/config.py`; Shinka's loader rejects unknown keys itself, and its `--set` dry run passes.
+   `openevolve/config.py`; Shinka's loader rejects unknown keys itself, and its `--set` dry run (`shinka_run`'s own
+   `main()` with the runner stubbed) passes.
 2. **Eligibility and ranking.** On fixed candidate sets, including a **valid negative-score candidate**, invalid,
    screened-out, erroring and timed-out candidates, the engine's own ranking and best-program selection equal the
    native engine's.
 3. **Evaluator parity.** The exported evaluators give the same outcome and fitness as `eval-once`.
-4. **Round trip.** Import of an exported run reproduces the lineage, and the ID map resolves.
+4. **Round trip.** Import of an exported run reproduces the lineage, and the ID map resolves (Shinka with at least 2
+   islands, so island copies are exercised).
 5. **Bridge liveness.** An empty bridge answer is recorded by OpenEvolve as a failed iteration, not a hang (§10.3).
 6. **Multi-objective export.** The exported `combined_score` equals the native combined score, and the front that
    `import` recomputes equals the native front on a fixed candidate set.

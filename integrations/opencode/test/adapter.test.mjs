@@ -66,7 +66,7 @@ test("catalog covers every source skill and packages all supporting files", asyn
       if (entry.isDirectory()) await compareFiles(from, to)
       else if (entry.name.endsWith(".md")) {
         const text = await readFile(to, "utf8")
-        assert.doesNotMatch(text, /asta-(tools|flows|assistant|dev):[a-z0-9-]+/)
+        assert.doesNotMatch(text, /asta-(tools|flows|assistant|dev|evolve):[a-z0-9-]+/)
       } else assert.deepEqual(await readFile(to), await readFile(from), `changed asset: ${from}`)
     }
   }
@@ -91,6 +91,8 @@ test("catalog covers every source skill and packages all supporting files", asyn
 
 test("unknown handoff IDs fail the build normalization", () => {
   assert.throws(() => normalizeInstructions("load asta-tools:typo", catalog), /Unknown skill reference/)
+  assert.equal(normalizeInstructions("load asta-evolve:evolve", catalog), "load asta-evolve-evolve")
+  assert.throws(() => normalizeInstructions("load asta-evolve:typo", catalog), /Unknown skill reference/)
 })
 
 test("all skills start hidden and remain registered with usable resource paths", async (t) => {

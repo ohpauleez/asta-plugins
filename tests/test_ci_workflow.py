@@ -180,6 +180,7 @@ def test_tests_ok_requires_the_devcontainer_smoke_for_image_prs(
         "PR_SMOKE_REQUIRED": direct_pr,
         "TEST_RESULT": "success",
         "INSTALL_RESULT": "success",
+        "OPENCODE_RESULT": "success",
         "SCOPE_RESULT": scope,
         "IMAGE_CHANGED": changed,
         "SMOKE_RESULT": smoke,
@@ -199,6 +200,7 @@ def test_tests_ok_passes_only_when_both_succeed(test_result, install_result):
             PR_SMOKE_REQUIRED="false",
             TEST_RESULT=test_result,
             INSTALL_RESULT=install_result,
+            OPENCODE_RESULT="success",
             SCOPE_RESULT="skipped",
             IMAGE_CHANGED="",
             SMOKE_RESULT="skipped",
@@ -206,6 +208,28 @@ def test_tests_ok_passes_only_when_both_succeed(test_result, install_result):
         capture_output=True,
     )
     assert (run.returncode == 0) == (test_result == install_result == "success")
+
+
+@pytest.mark.parametrize(
+    "opencode_result", ["success", "failure", "skipped", "cancelled"]
+)
+def test_tests_ok_requires_opencode_success(opencode_result):
+    step = JOBS["tests-ok"]["steps"][-1]
+    result = subprocess.run(
+        ["bash", "-c", step["run"]],
+        env=dict(
+            os.environ,
+            PR_SMOKE_REQUIRED="false",
+            TEST_RESULT="success",
+            INSTALL_RESULT="success",
+            OPENCODE_RESULT=opencode_result,
+            SCOPE_RESULT="skipped",
+            IMAGE_CHANGED="",
+            SMOKE_RESULT="skipped",
+        ),
+        capture_output=True,
+    )
+    assert (result.returncode == 0) == (opencode_result == "success")
 
 
 @pytest.mark.parametrize("job", ["test", "plugin-install"])

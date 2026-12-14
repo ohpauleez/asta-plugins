@@ -74,6 +74,26 @@ def test_allowed_combinations_and_their_flags(combination, expected, tmp_path, f
     assert record["headless_version"] == "0.7.0"
 
 
+@pytest.mark.parametrize("agent", sorted(headless.CAPABILITIES))
+@pytest.mark.parametrize(
+    "mode,profile",
+    [
+        ("message", "cooperative"),
+        ("message", "contained"),
+        ("files", "contained"),
+        ("files", "cooperative"),
+    ],
+)
+def test_every_matrix_combination_preflights(agent, mode, profile, tmp_path, fake):
+    plan = headless.plan(
+        {"agent": agent, "mode": mode, "profile": profile, "acp_agent": "test-backend"},
+        trust_local=mode == "files" and profile == "cooperative",
+    )
+    record = headless.preflight(plan, workspace(tmp_path), binary=str(FAKE))
+    assert record["effective"]["agent"] == agent
+    assert plan.docker == (profile == "contained")
+
+
 @pytest.mark.parametrize(
     "proposer,reason",
     [
@@ -163,7 +183,11 @@ def test_sdk_mapping_builds_the_same_flags_as_the_cli(tmp_path):
             trust_local=trust,
         )
         kwargs = headless.sdk_kwargs(
-            plan, space, "PROMPT", schema_file=space / "s.json"
+            plan,
+            space,
+            "PROMPT",
+            schema_file=space / "s.json",
+            container_name="ue-run-a-000001",
         )
         sdk_args, stdin = options.build_run_args(
             agent,
@@ -174,8 +198,16 @@ def test_sdk_mapping_builds_the_same_flags_as_the_cli(tmp_path):
             },
         )
         cli = headless.cli_args(
-            plan, space, space / "packet.md", schema_file=space / "s.json"
+            plan,
+            space,
+            space / "packet.md",
+            schema_file=space / "s.json",
+            container_name="ue-run-a-000001",
         )
+        if plan.docker:
+            # Headless takes the value as a separate argument.
+            at = cli.index("--docker-arg")
+            assert cli[at + 1] == "--name=ue-run-a-000001"
         # The SDK sends the prompt on stdin and billing in the environment.
         expected = [
             a for a in cli if a not in {"--prompt-file", str(space / "packet.md")}
@@ -222,6 +254,83 @@ def test_preflight_requires_docker_only_when_contained(tmp_path, fake, monkeypat
             workspace(tmp_path / "3"),
             binary="/nonexistent/headless",
         )
+
+
+def test_preflight_checks_the_attempts_container_arguments(tmp_path, fake, monkeypatch):
+    calls = []
+    real = headless._call
+    monkeypatch.setattr(
+        headless,
+        "_call",
+        lambda binary, args, env: calls.append(args) or real(binary, args, env),
+    )
+    # The fake, like Headless, rejects "--docker-arg=..." and a --docker-arg
+    # without --docker, so a passing preflight proves the attempt's form.
+    record = headless.preflight(
+        invocation("opencode", profile="contained"),
+        workspace(tmp_path),
+        binary=str(FAKE),
+    )
+    assert record["effective"]["agent"] == "opencode"
+    (printed,) = [args for args in calls if "--print-command" in args]
+    assert printed[printed.index("--docker-arg") + 1] == "--name=ue-preflight"
+
+
+def test_contained_cli_attempt_names_its_container(tmp_path, fake, monkeypatch):
+    response = tmp_path / "answer.txt"
+    response.write_text("an answer")
+    monkeypatch.setenv("FAKE_HEADLESS_RESPONSE", str(response))
+    attempt = headless.run_cli(
+        invocation("opencode", profile="contained"),
+        workspace(tmp_path),
+        binary=str(FAKE),
+        container_name="ue-run-a-000001",
+    )
+    # Upstream Headless rejects "--docker-arg=--name=..." with exit 2.
+    assert attempt.outcome == "ok", attempt.stderr
+    argv = fake()[-1]["argv"]
+    assert argv[argv.index("--docker-arg") + 1] == "--name=ue-run-a-000001"
+
+
+@pytest.mark.parametrize(
+    "version,features,refused",
+    [
+        ("2.4.4", "", True),
+        ("2.4.4", "opencode-v2", False),
+        ("1.14.25", "", False),
+    ],
+)
+def test_opencode_v2_needs_the_fork(
+    version, features, refused, tmp_path, fake, monkeypatch
+):
+    monkeypatch.setenv("FAKE_HEADLESS_OPENCODE_VERSION", version)
+    monkeypatch.setenv("FAKE_HEADLESS_FEATURES", features)
+    plan = invocation("opencode")
+    if refused:
+        with pytest.raises(EvolveError) as error:
+            headless.preflight(plan, workspace(tmp_path), binary=str(FAKE))
+        assert error.value.code == 7
+        assert "headless_lacks_opencode_v2_support" in error.value.reason
+    else:
+        record = headless.preflight(plan, workspace(tmp_path), binary=str(FAKE))
+        assert record["features"] == sorted(filter(None, features.split(",")))
+
+
+def test_contained_opencode_notes_missing_auth_seeding(tmp_path, fake, monkeypatch):
+    monkeypatch.setenv("FAKE_HEADLESS_FEATURES", "opencode-v2")
+    record = headless.preflight(
+        invocation("opencode", profile="contained"),
+        workspace(tmp_path),
+        binary=str(FAKE),
+    )
+    assert any("auth.json" in note for note in record["notes"])
+    monkeypatch.setenv("FAKE_HEADLESS_FEATURES", "opencode-docker-auth-seed")
+    record = headless.preflight(
+        invocation("opencode", profile="contained"),
+        workspace(tmp_path / "2"),
+        binary=str(FAKE),
+    )
+    assert record["notes"] == []
 
 
 def test_cli_attempt_records_normalized_usage(tmp_path, fake, monkeypatch):

@@ -165,6 +165,35 @@ PROPOSER = obj(
         "usage_file": S,
     }
 )
+MODEL = obj(
+    {
+        "agent": PROPOSER["properties"]["agent"],
+        "model": S,
+        "effort": PROPOSER["properties"]["effort"],
+        "weight": {**N, "exclusiveMinimum": 0},
+    },
+    ["agent", "model"],
+)
+TIER = obj(
+    {
+        **{
+            key: value
+            for key, value in PROPOSER["properties"].items()
+            if key not in {"schema", "kind", "command", "usage_file"}
+        },
+        "name": S,
+        "operators": array(
+            enum("diff", "rewrite", "crossover", "fix", "explore"), minItems=1
+        ),
+        "weight": {**N, "exclusiveMinimum": 0},
+    },
+    ["name", "operators"],
+)
+PROPOSER["properties"].update(
+    models=array(MODEL, minItems=1, maxItems=16),
+    tiers=array(TIER, minItems=1, maxItems=16),
+)
+EVALUATE["properties"]["promote"] = obj({"stage": S, "top_k": POS}, ["stage", "top_k"])
 SEARCH = obj(
     {
         **{
@@ -182,11 +211,38 @@ SEARCH = obj(
         "feedback_max_chars": INTEGER,
         "alpha": {**N, "minimum": 0},
         "epsilon": {**N, "minimum": 0, "maximum": 1},
-        "operators": mapping({**N, "minimum": 0}, "^(diff|rewrite|crossover|fix)$"),
+        "operators": mapping(
+            {**N, "minimum": 0}, "^(diff|rewrite|crossover|fix|explore)$"
+        ),
         "outside_edits": enum("restore", "reject"),
         "front_inspirations": B,
+        "front_capacity": {**POS, "maximum": 64},
         "selection": enum("scalar", "pareto"),
         "research": obj({"after": POS}),
+        "init": obj({"diverse_seeds": B, "count": {**POS, "maximum": 16}}),
+        "repair": obj({"immediate": INTEGER, "tier": S}),
+        "explore": obj(
+            {"after": POS, "rate": {**N, "minimum": 0, "maximum": 1}}, ["after"]
+        ),
+        "bandit": enum("off", "ucb"),
+        "island_models": B,
+        "preset": enum("v0", "exploit"),
+        "notes": obj({"interval": INTEGER}),
+        "dedup": enum("identity", "behavior"),
+        "archive": obj(
+            {
+                "descriptors": array(
+                    obj(
+                        {"metric": S, "lower": N, "upper": N},
+                        ["metric", "lower", "upper"],
+                    ),
+                    minItems=1,
+                    maxItems=4,
+                ),
+                "bins": {**POS, "maximum": 100},
+            },
+            ["descriptors", "bins"],
+        ),
     }
 )
 TASK_PROPERTIES = {

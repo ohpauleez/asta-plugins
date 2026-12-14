@@ -1,0 +1,37 @@
+schema = "universal-evolve/task/1"
+
+[task]
+name = "symbolic-regression-extrapolation"
+description = "task.md"
+objective = "minimize"
+tags = ["model-discovery", "regression", "extrapolation"]
+
+[candidate]
+kind = "file"
+root = "seed"
+paths = ["model.py"]
+language = "python"
+editable = "evolve-block"
+
+# The harness fits the parameters with SciPy, so python3 must have NumPy and SciPy
+# (eval/requirements.txt lists the tested versions).
+[evaluate]
+execute = ["python3", "-I", "{task}/eval/execute.py"]
+score = ["python3", "-I", "{task}/eval/score.py"]
+inputs = ["eval/*.py", "eval/requirements.txt", "eval/data/*.json", "eval/answers/*.json"]
+execute_inputs = ["eval/execute.py", "eval/worker.py", "eval/problem.py", "eval/data/*.json"]
+timeout = "120s"
+
+[final]
+dir = "final"
+kind = "heldout"
+dataset_version = "synthetic-laws-20261213-extrapolation-range-b"
+execute = ["python3", "-I", "{task}/eval/execute.py"]
+score = ["python3", "-I", "{task}/eval/score.py"]
+inputs = ["eval/*.py", "eval/requirements.txt", "eval/data/*.json", "eval/answers/*.json"]
+execute_inputs = ["eval/execute.py", "eval/worker.py", "eval/problem.py", "eval/data/*.json"]
+
+[budget]
+proposals = 100
+evaluations = 400
+final_evaluations = 10

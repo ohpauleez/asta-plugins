@@ -15,7 +15,7 @@ Commands:
   reset                    Hide all Asta skills
   doctor                   Check Python, uv and CLI versions
 
-Bundles: asta-tools, asta-flows, asta-assistant, asta-dev
+Bundles: asta-tools, asta-flows, asta-assistant, asta-dev, asta-evolve
 Selections are stored in DIRECTORY/.opencode/asta-skills.json.
 In OpenCode use /asta-skills with the same commands, plus setup.`
 

@@ -2,17 +2,21 @@
 
 ## Status
 
-**Phases 0 and 1 are implemented but not accepted.** Phase 0's acceptance still needs an independent review of the
+**Phases 0–3 are in local development, not fully accepted.** [phase3.md](phase3.md) records Shinka compatibility,
+multi-objective execution, experimental switches, the judge component and the capped exploratory campaign.
+The locked final matrix has not been authorized or run; experimental defaults remain off. There is no release,
+commit, push or repository split. [phase2.md](phase2.md) records the native loop, local-development
+passthrough, new skills, tests and outstanding live acceptance. Phase 0's acceptance still needs an independent review of the
 models (0.2), Docker and systemd-scope runs (0.5), and a hosted CI run. Phase 1 (OpenEvolve export, bridge and
 import) passes its tests against OpenEvolve at the pinned commit, and its live smoke ran with OpenCode; the Claude
 smoke has not run, because Claude Code is not installed on the test host. The table at the end lists every open
 obligation. Nothing has been released:
 
 - no engine release, hosted repository or PyPI package;
-- no Asta passthrough or marketplace bundle;
-- no benchmark or technique-adoption decision.
+- no released git passthrough (the fork has a local-development passthrough and marketplace bundle);
+- no accepted benchmark comparison or default-changing technique-adoption decision.
 
-**Live model calls:** only the Phase 1.5 smoke and comparison, through OpenCode on the operator's GitHub Copilot
+**Earlier live model calls (Phase 1.5):** the smoke and comparison, through OpenCode on the operator's GitHub Copilot
 subscription (`github-copilot/gpt-6-luna`, plus one `claude-haiku-5.5` probe). They cost $0.29 in total as OpenCode
 reported it, against the operator's cap of $15. See [openevolve-comparison.md](openevolve-comparison.md).
 
@@ -25,7 +29,7 @@ Decisions the operator made for this milestone:
 - Phase 1.5 runs with OpenCode only, at most 20 iterations, under a $15 cap; Claude is deferred.
 
 The package does not depend on Asta. [spec.md](spec.md) is the normative target, generated verbatim from sections
-4–10 of plan revision 4. Revision 4 amends the contract after the implementation review of 2026-12-11
+4–10 of plan revision 7. Revision 4 amended the contract after the implementation review of 2026-12-11
 (`evolve_implementation_review.md` in asta-plugins); plan Appendix E maps every finding to its resolution, and every
 fix has a regression test.
 
@@ -97,8 +101,11 @@ fix has a regression test.
   - A deterministic mock proposer, a driver for whole runs, and an S9 replay audit.
   - Headless support (plan §7.3): the capability matrix, the allowed combinations, preflight, the exact CLI and SDK
     option mapping, billing, usage normalization and retries. Agents do not inherit the calling harness's session
-    variables, and OpenCode workspaces pin the `build` agent. The bridge uses it; the Phase 2 proposer does not
-    exist yet.
+    variables, and OpenCode workspaces pin the `build` agent. The bridge and the Phase 2 native proposer use it.
+  - Native `run` with Headless SDK/CLI and command proposers, durable physical-attempt documents, permanently
+    consumed attempts, registration-gated workers, named containers, lease renewal and bounded retries.
+  - Raw submissions before protected-region restoration; in-session physical attempt counts remain unknown.
+  - Local `asta evolve` passthrough, three asta-evolve skills and OpenCode bundle/catalog integration.
 - **OpenEvolve (plan §10.2–10.4), at the pinned commit `e833158b`.**
   - `export --to openevolve`: seeds on their islands, an evaluator that runs the full plan through `eval-once`
     (restoring protected regions, pinning the identity, with the launch environment frozen), a configuration whose
@@ -113,7 +120,51 @@ fix has a regression test.
 
 ## Evidence collected
 
-All of this was collected on 2026-12-11, on Linux with Python 3.12, bubblewrap 0.9.0, Podman 4.9.3 (through its
+**Revision 7 update (2026-12-13 and 14).** Plan revision 7, Appendix H, maps every finding of the development
+matrix and the calibration pilots to its resolution. Native packets now show the score, outcome and feedback of
+every candidate they show; on `k-module`, 5 replicates paired against a pre-fix control gained a median π of 0.5
+(90% interval [0.33, 1.0]). The development tasks were replaced by harder variants before any technique data.
+Calibration pilots (one replicate, 10 proposals) put four single-objective tasks in the band (π 0.2–0.8) after two
+re-tunes: the regression task is scored on a log scale, and the prompt task's messages are shuffled and doubled.
+`circle-packing-rect-32` saturates, and no larger size fixes it, so the fifth task is an open decision. The pilots
+also found three classifier faults (an all-or-nothing answer contract, messages in label order, a trailing brace),
+all fixed. Known spend under the $30 authorization is $21.68 plus one killed call of unknown cost. The engine suite
+passed 624 tests with 10 skips. See [phase3.md](phase3.md).
+
+**Phase 3 update (2026-12-13, after the Phase 3 review).** Plan revision 6, Appendix G, maps every review
+finding to its fix. The full engine suite passed 580 tests with 9 skips (four opt-in real OpenCode v2 wrapper
+tests, which pass at zero spend when enabled, and the Podman/contained runtime gates). The judge acceptance task
+validated live with `github-copilot/kimi-k3#max` ($0.077847): the seed was accepted three times and all three traps
+were rejected by the judge's own reasoning. A fresh development matrix under a new $30 operator authorization
+(four baseline arms × seven tasks × one replicate, 10 proposals, `github-copilot/gpt-6.1-sol` high through the
+no-tools wrapper) recorded all 28 cells with no interruption and no unknown usage, at $9.278477 reported cost
+($9.356324 with the judge validation); seven cells were skipped before anything ran (no Docker daemon for
+native-files; Shinka cannot take the prompt task). Three single-objective tasks saturate within 10 proposals, and
+the prompt task's seed already scores accuracy 1, so the development matrix as specified cannot show the §17.4
+single-objective gain; every technique decision is `insufficient_evidence` and no default changed. The first,
+interrupted campaign is superseded. No final evaluator ran.
+
+**Phase 2 update (2026-12-12).** The full engine suite passed 316 tests with 5 runtime skips and the default
+10,000 differential histories; final focused proposer/response/report tests passed 87. The corrected Asta
+plugin suite passed 1,045 tests with 8 skips. OpenCode's package and real native registry/prompt checks passed
+11 tests, including the evolve bundle toggle. All 30 skills validate; modern lint, scoped formatting, spec
+and example snapshots pass. A 50-proposal zero-model-spend command run on circle-packing-26 completed under
+bubblewrap evaluation with replay, sealing, an independent final assessment and reports. Real Headless
+container mount-builder canaries pass through Podman; they do not substitute for live agent acceptance.
+See [phase2.md](phase2.md) for commands, local CI/environment blockers and the unused live spending cap.
+
+**Phase 2 review fixes (2026-12-12).** A review found contained CLI attempts that always failed, contained agents
+that received the operator's other credentials through the SDK, and leases that grew without bound. Plan revision 5,
+Appendix F, maps these and the smaller findings to their fixes. The engine suite then passed 333 tests with 5
+runtime skips (the default 10,000 differential histories). OpenCode v2 needs the local Headless fork 0.7.1, because v2's shared
+background service ignored the read-only permissions upstream Headless supplies; the fork's suite passed 814 of 817
+tests (3 platform skips). Live `gpt-6-luna` checks (about $0.022) confirmed v2 read-only enforcement, a
+`HEADLESS_AGENT_BIN` bubblewrap wrapper and a 4-proposal native `run`. None of this is 2.7 acceptance.
+The Phase 1.5 smoke and comparison runs used upstream Headless with OpenCode v2, so their `--allow read-only` was
+**not enforced** (the agent's shell and edit tools were available); their records are otherwise unchanged. The
+bridge's preflight now refuses OpenCode v2 without the fork, as `run` does.
+
+The earlier evidence below was collected on 2026-12-11, on Linux with Python 3.12, bubblewrap 0.9.0, Podman 4.9.3 (through its
 user service), GCC 13.3, rustc 1.94.1, Go 1.26.8 and OpenJDK 25.
 
 **Tests.** 270 engine tests passed and 1 skipped (`symbolic-regression` contained: no SciPy in the system
@@ -299,15 +350,15 @@ binaries are unavailable, and a skipped test never counts as containment evidenc
 | Power loss (property S7) | Crashes, I/O errors and a full disk are tested; power loss is not. Durability rests on fsync ordering and SQLite's guarantees on a local POSIX filesystem | 0.1.0 (documented assumption) |
 | Docker and systemd scopes (properties S3, L2, L3) | No Docker daemon and no systemd user manager on the test host, so neither has run. Their command lines are built and their preflights refuse cleanly; that is not evidence they work | 0.5 acceptance and 0.1.0 |
 | Remote CI | The workflow has not run on the hosted matrix (Python 3.11–3.13). The local suite ran on Python 3.12 and 3.13, not 3.11 | 0.1.0 |
-| Contained proposers (property S5) | The canaries and the adversarial suite test evaluators. Contained proposers are Phase 2; the descriptor-based response reader is their prerequisite, and is tested only by a simulated swap | Phase 2 |
+| Contained proposers (property S5) | Native contained workers run with only a filtered environment (tested through the real SDK) and stage only named authentication files; OpenCode v1's `auth.json` reaches containers only through the Headless fork. Real Headless mount-builder canaries run through Podman; live agent containment, portable OpenCode v2 authentication and abrupt authentication-staging cleanup remain open (phase2.md) | Phase 2 acceptance |
 | Templates and example tasks (0.6) | `prompt-classification` waits for its dataset decision (plan §19). The `prompt` template has no live acceptance run. `symbolic-regression` has not run contained. The hidden-parameter hardening is best effort: code in the same sandbox can still read `problem.py`, and `evaluator-red-team` (Phase 4) probes what remains | 0.6 acceptance and 0.1.0 |
-| Full proposal records (0.8) | Physical in-session proposer attempts and raw responses are not captured. Such runs are marked `history_complete: false`, and unknown attempt counts and usage are `null` or `missing`, never zero or free | Phase 2 |
+| Full proposal records (0.8) | Native physical calls and raw submissions are captured. Physical in-session calls remain unknown; those runs are marked `history_complete: false`, and unknown counts/usage remain null/missing | Phase 2 acceptance |
 | Claude smoke (1.5) | Claude Code is not installed on the test host, so the `headless claude` smoke (subscription billing, `--allow none`) has not run. The OpenCode smoke has | 1.5 acceptance |
 | Hosted `compat` job | The job is defined but has not run on GitHub; locally its checks pass against OpenEvolve installed from the pinned checkout | 1.4 acceptance and 0.1.0 |
-| Headless proposer | The library serves the bridge; the Phase 2 proposer and `run` do not exist. `scripts/native-headless-run.py` is an experiment harness, not that proposer. Concurrency 2 is a starting point, not a tuned value, until a soak test passes | Phase 2 |
-| Repository location (D1) | Move the package to its own repository before the Phase 2 passthrough; `snapshot-spec.py` then takes the plan's path as an argument | Phase 2 |
-| Compatibility and adoption | ShinkaEvolve export, import and shim; multi-objective export; benchmark results; Pareto front; adopted techniques. `--llm claude_code`, `copilot_cli`, `codex_app_server` and `openai` exports are generated and their keys checked, but none has run. A configuration key the engine recognizes is not a feature it supports | Phases 1–3 |
-| Asta integration and research workflows | The passthrough URL, tag and release, the bundle, the skills, the OpenCode adapter and the assistant routing are deliberately unchanged until their phases. No upstream skill was edited. The `--version` output is tested through asta's own parsing helpers, but the passthrough itself does not exist | Phases 2 and 4 |
+| Headless proposer | Native run exists with zero-spend concurrency 1–4, hung-call, runner-failure and lease tests, and a 4-proposal live OpenCode v2 run through the Headless fork. OpenCode v2 depends on the fork (0.7.1) until upstream supports it. Live >=50-proposal acceptance and portable OpenCode container authentication remain open; concurrency 2 is conservative, not empirically tuned | Phase 2 acceptance |
+| Repository location (D1) | Operator deferred the move/release. A local-development passthrough is explicit; move the engine, configure the real git URL/tag and update snapshot-spec before release | Release |
+| Compatibility and adoption | ShinkaEvolve export/import/shim and multi-objective export/import are implemented and tested against the pinned engines (fake Headless), and ran live in the one-replicate development matrix. Not yet: five-replicate technique ablations and any adoption, Pareto selection's decision, the locked final matrix, and a fifth single-objective development task in the calibration band (four are; `circle-packing-rect-32` saturates). `--llm claude_code`, `copilot_cli`, `codex_app_server` and `openai` exports are generated and their keys checked, but none has run. A configuration key the engine recognizes is not a feature it supports | Phase 3 acceptance |
+| Asta integration and research workflows | Local passthrough, bundle, skills and adapter exist, including real minimum-version enforcement. Git URL/tag/release and live permission behavior remain open; research workflows and assistant routing remain Phase 4. No upstream skill was edited | Phase 2 acceptance/release and Phase 4 |
 
 ## Trust and operating limits
 

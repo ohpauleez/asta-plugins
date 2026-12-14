@@ -102,7 +102,7 @@ def run_store(path):
 @click.group(cls=Group)
 @click.version_option(__version__, prog_name="universal-evolve")
 def cli():
-    """Evaluator-owned evolutionary search (Phase-0 development build)."""
+    """Evaluator-owned evolutionary search."""
 
 
 @cli.command("schema")
@@ -121,9 +121,18 @@ def schema_command(kind, example):
     default="python-function",
 )
 @click.option("--language")
-def init(directory, template, language):
+@click.option("--objectives", "objective_count", type=click.IntRange(2, 4))
+def init(directory, template, language, objective_count):
     """Create a synthetic example task and negative control."""
-    emit(templates.init(directory, template=template, language=language))
+    if objective_count:
+        from .examples import scaffold
+
+        result = scaffold(
+            directory, template=template, language=language, count=objective_count
+        )
+    else:
+        result = templates.init(directory, template=template, language=language)
+    emit(result)
 
 
 @cli.command()
@@ -170,6 +179,7 @@ def validate(task, negative, trap, repeats, max_launches, profile, adversarial):
 @click.option("--runtime", type=click.Choice(["bwrap", "podman", "docker"]))
 @click.option("--work-root", type=click.Path(path_type=Path))
 @click.option("--allow-project-work-root", is_flag=True)
+@click.option("--headless", "headless_binary", default="headless")
 def start(
     task,
     destination,
@@ -180,6 +190,7 @@ def start(
     runtime,
     work_root,
     allow_project_work_root,
+    headless_binary,
 ):
     """Freeze a task and evaluate every seed."""
     overrides = list(overrides)
@@ -194,6 +205,7 @@ def start(
         overrides=tuple(overrides),
         seed_candidates=seed_candidate,
         allow_project_work_root=allow_project_work_root,
+        headless_binary=headless_binary,
     )
     if result.get("stop_reason") == "seed_error":
         result.update(code=5, reason="seed_error")
@@ -371,6 +383,126 @@ def work(run, follow, workers):
 
 @cli.command()
 @click.argument("run", type=click.Path(path_type=Path))
+@click.option("--proposer", "kind", type=click.Choice(["headless", "command"]))
+@click.option("--agent")
+@click.option("--model")
+@click.option("--effort", type=click.Choice(["low", "medium", "high", "xhigh"]))
+@click.option("--mode", type=click.Choice(["files", "message"]))
+@click.option("--profile", type=click.Choice(["cooperative", "contained"]))
+@click.option("--billing", type=click.Choice(["subscription", "api", "auto"]))
+@click.option("--concurrency", type=click.IntRange(1))
+@click.option("--trust-local", is_flag=True)
+@click.option(
+    "--no-cost-limit",
+    is_flag=True,
+    help="Allow a Headless run without budget.cost_usd (no observed-cost stop).",
+)
+@click.option("--headless", "binary", default="headless")
+def run(
+    run,
+    kind,
+    agent,
+    model,
+    effort,
+    mode,
+    profile,
+    billing,
+    concurrency,
+    trust_local,
+    no_cost_limit,
+    binary,
+):
+    """Run an unattended search; limits drain, stops cancel after grace.
+
+    An in-session run needs --proposer. A Headless run needs budget.cost_usd or
+    --no-cost-limit. Runner failures leave the run active for a later run.
+    """
+    from .runner import run as run_loop
+
+    emit(
+        run_loop(
+            run,
+            overrides={
+                "kind": kind,
+                "agent": agent,
+                "model": model,
+                "effort": effort,
+                "mode": mode,
+                "profile": profile,
+                "billing": billing,
+                "concurrency": concurrency,
+            },
+            trust_local=trust_local,
+            binary=binary,
+            no_cost_limit=no_cost_limit,
+        )
+    )
+
+
+@cli.command("self-check")
+@click.argument("run", type=click.Path(path_type=Path))
+@click.argument("packet")
+def self_check(run, packet):
+    """Run only the public self-check; never supplies a ranking score."""
+    import os
+    import signal
+    import subprocess
+
+    from .proposers.headless import strip_harness
+
+    with run_store(run) as store:
+        state = store.read()
+        row = state["packets"].get(packet)
+        if not row or row["state"] != "leased":
+            raise EvolveError("lease_not_held", 11)
+        # In-session packets are always cooperative; managed ones record theirs.
+        profile = (
+            row.get("proposer", {}).get("profile", "cooperative")
+            if row.get("managed")
+            else "cooperative"
+        )
+        if profile != "cooperative":
+            raise EvolveError("self_check_is_cooperative_only", 7)
+        check = state["run"]["config"]["evaluate"].get("self_check")
+        if not check:
+            raise EvolveError("no_public_self_check", 3)
+        workspace = Path(row["workspace"])
+        argv = [
+            arg.replace("{workspace}", str(workspace)).replace(
+                "{candidate}", str(workspace / "response/files")
+            )
+            for arg in check["command"]
+        ]
+        env = strip_harness(os.environ)
+        process = subprocess.Popen(
+            argv,
+            cwd=workspace,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            stdout, stderr = process.communicate(
+                timeout=duration(check.get("timeout", "30s"))
+            )
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise EvolveError("self_check_timeout", 3) from None
+        emit(
+            {
+                "packet": packet,
+                "exit_code": process.returncode,
+                "stdout": stdout[-16384:],
+                "stderr": stderr[-16384:],
+            }
+        )
+
+
+@cli.command()
+@click.argument("run", type=click.Path(path_type=Path))
 @click.option("--wait", is_flag=True)
 def stop(run, wait):
     with run_store(run) as store:
@@ -434,6 +566,7 @@ def status(run, brief):
                     "stagnation",
                     "research_due",
                     "pending_evaluations",
+                    "warnings",
                 )
             }
             if brief
@@ -443,11 +576,21 @@ def status(run, brief):
 
 @cli.command()
 @click.argument("run", type=click.Path(path_type=Path))
-@click.option("--k", type=click.IntRange(1), default=1)
+@click.option("--k", type=click.IntRange(1))
 @click.option("--out", type=click.Path(path_type=Path))
-def best(run, k, out):
+@click.option("--front", is_flag=True)
+def best(run, k, out, front):
     with run_store(run) as store:
-        candidates = engine.selection.ranked(report.lineage(store))[:k]
+        if front and k is not None:
+            raise EvolveError("conflicting_candidate_selectors", 2)
+        if front and not store.read()["run"]["config"].get("objectives"):
+            raise EvolveError("front_requires_objectives")
+        rows = {row["id"]: row for row in report.lineage(store)}
+        candidates = (
+            [rows[cid] for cid in store.read()["run"].get("front", [])]
+            if front
+            else engine.selection.ranked(report.lineage(store))[: k or 1]
+        )
         if out:
             if len(candidates) != 1:
                 raise EvolveError("best_out_requires_exactly_one_candidate")
@@ -494,11 +637,12 @@ def products(run, key, format_):
 
 @cli.command("finalize")
 @click.argument("run", type=click.Path(path_type=Path))
-@click.option("--k", type=click.IntRange(1), default=1)
-def finalize_command(run, k):
+@click.option("--k", type=click.IntRange(1))
+@click.option("--front", is_flag=True)
+def finalize_command(run, k, front):
     """Seal first, then assess; never changes the development ranking."""
     with run_store(run) as store:
-        result = finalize.assess(store, seal=True, k=k)
+        result = finalize.assess(store, seal=True, k=k, front=front)
         emit(result)
         if result["status"] == "no_ranked_candidates":
             raise click.exceptions.Exit(3)
@@ -506,13 +650,18 @@ def finalize_command(run, k):
 
 @cli.command()
 @click.argument("run", type=click.Path(path_type=Path))
-@click.option("--k", type=click.IntRange(1), default=1)
+@click.option("--k", type=click.IntRange(1))
 @click.option("--candidate", multiple=True)
 @click.option("--products", "use_products", is_flag=True)
-def verify(run, k, candidate, use_products):
+@click.option("--front", is_flag=True)
+def verify(run, k, candidate, use_products, front):
     """Independent re-verification, only for final.kind=verify."""
     with run_store(run) as store:
-        emit(finalize.assess(store, k=k, candidates=candidate, products=use_products))
+        emit(
+            finalize.assess(
+                store, k=k, candidates=candidate, products=use_products, front=front
+            )
+        )
 
 
 @cli.command()
@@ -542,6 +691,50 @@ def report_command(run, with_plot):
 @cli.group(cls=Group)
 def record():
     """Repair the open record from authoritative committed events."""
+
+
+@cli.group(cls=Group)
+def benchmark():
+    """Manifest comparisons and pre-registered adoption analysis."""
+
+
+@benchmark.command("run")
+@click.argument("manifest", type=click.Path(path_type=Path, exists=True))
+@click.option("--out", type=click.Path(path_type=Path), required=True)
+@click.option("--allow-final", is_flag=True)
+def benchmark_run(manifest, out, allow_final):
+    from .benchmark import run
+
+    emit(run(manifest, out, allow_final=allow_final))
+
+
+@benchmark.command("adopt")
+@click.argument("matrix", type=click.Path(path_type=Path, exists=True))
+@click.option("--baseline", required=True)
+@click.option("--technique", required=True)
+@click.option(
+    "--multiobjective",
+    is_flag=True,
+    help="Pareto rule on the two pre-registered multi-objective tasks.",
+)
+@click.option(
+    "--capability-default",
+    is_flag=True,
+    help="The technique arm turns a default-on capability off (front inspirations).",
+)
+def benchmark_adopt(matrix, baseline, technique, multiobjective, capability_default):
+    """Apply the §17.4 rule to the pre-registered development tasks only."""
+    from .benchmark import adoption
+
+    emit(
+        adoption(
+            loads(matrix.read_bytes())["results"],
+            baseline,
+            technique,
+            multiobjective=multiobjective,
+            capability_default=capability_default,
+        )
+    )
 
 
 @record.command("sync")
@@ -580,7 +773,12 @@ def eval_once(task, candidate, out, overrides, restore_protected, expect_identit
 
 @cli.command("export")
 @click.argument("task", type=click.Path(path_type=Path, exists=True))
-@click.option("--to", "engine_name", type=click.Choice(["openevolve"]), required=True)
+@click.option(
+    "--to",
+    "engine_name",
+    type=click.Choice(["openevolve", "shinkaevolve"]),
+    required=True,
+)
 @click.option("--out", type=click.Path(path_type=Path), required=True)
 @click.option(
     "--llm",
@@ -601,6 +799,14 @@ def eval_once(task, candidate, out, overrides, restore_protected, expect_identit
 @click.option("--profile", type=click.Choice(["cooperative", "contained"]))
 @click.option("--rng-seed", type=click.IntRange(0, 2**31 - 1), default=0)
 @click.option("--set", "overrides", multiple=True)
+@click.option("--mo-features", is_flag=True)
+@click.option("--headless", "headless_binary", default="headless")
+@click.option("--shinka-max-api-costs", type=click.FloatRange(min=0))
+@click.option(
+    "--no-cost-limit",
+    is_flag=True,
+    help="Allow a Headless export (the OpenEvolve bridge or the Shinka shim) without budget.cost_usd (no observed-cost stop).",
+)
 def export_command(
     task,
     engine_name,
@@ -613,12 +819,26 @@ def export_command(
     profile,
     rng_seed,
     overrides,
+    mo_features,
+    headless_binary,
+    shinka_max_api_costs,
+    no_cost_limit,
 ):
     """Write a directory another engine can run (plan §10.2). Exit 3 if unsupported."""
-    from .compat import openevolve
+    from .compat import openevolve, shinkaevolve
+
+    options = (
+        {
+            "headless": headless_binary,
+            "shinka_max_api_costs": shinka_max_api_costs,
+            "no_cost_limit": no_cost_limit,
+        }
+        if engine_name == "shinkaevolve"
+        else {"headless_binary": headless_binary, "no_cost_limit": no_cost_limit}
+    )
 
     emit(
-        openevolve.export(
+        (shinkaevolve if engine_name == "shinkaevolve" else openevolve).export(
             task,
             out,
             llm=llm,
@@ -629,20 +849,29 @@ def export_command(
             profile=profile,
             overrides=overrides,
             rng_seed=rng_seed,
+            mo_features=mo_features,
+            **options,
         )
     )
 
 
 @cli.command("import")
-@click.option("--from", "engine_name", type=click.Choice(["openevolve"]), required=True)
+@click.option(
+    "--from",
+    "engine_name",
+    type=click.Choice(["openevolve", "shinkaevolve"]),
+    required=True,
+)
 @click.argument("directory", type=click.Path(path_type=Path, exists=True))
 @click.option("--run", "destination", type=click.Path(path_type=Path), required=True)
 @click.option("--task", type=click.Path(path_type=Path, exists=True))
 def import_command(engine_name, directory, destination, task):
     """Turn an exported engine's output into a run record (plan §10.4)."""
-    from .compat import openevolve
+    from .compat import openevolve, shinkaevolve
 
-    result = openevolve.import_run(directory, destination, task=task)
+    result = (shinkaevolve if engine_name == "shinkaevolve" else openevolve).import_run(
+        directory, destination, task=task
+    )
     emit(
         {
             key: result[key]
@@ -665,6 +894,23 @@ def import_command(engine_name, directory, destination, task):
 @cli.group(cls=Group)
 def bridge():
     """Answer another engine's LLM requests through Headless."""
+
+
+@cli.group(cls=Group)
+def shim():
+    """Policy-enforced provider adapters."""
+
+
+@shim.command("headless", context_settings={"ignore_unknown_options": True})
+@click.option("--policy", type=click.Path(path_type=Path, exists=True), required=True)
+@click.argument("arguments", nargs=-1, type=click.UNPROCESSED)
+def shim_headless(policy, arguments):
+    from .shim import run
+
+    stdout, code = run(policy, arguments)
+    click.echo(stdout, nl=False)
+    if code:
+        raise click.exceptions.Exit(code)
 
 
 @bridge.command("openevolve")
@@ -692,6 +938,11 @@ def bridge():
 @click.option("--work-root", type=click.Path(path_type=Path))
 @click.option("--headless", "binary", default="headless", show_default=True)
 @click.option("--trust-local", is_flag=True)
+@click.option(
+    "--no-cost-limit",
+    is_flag=True,
+    help="Spend without an observed-cost threshold (as for native run)",
+)
 @click.option("--check", "check_only", is_flag=True, help="Run the preflight and exit")
 def bridge_openevolve_command(
     output,
@@ -712,6 +963,7 @@ def bridge_openevolve_command(
     work_root,
     binary,
     trust_local,
+    no_cost_limit,
     check_only,
 ):
     """Answer OpenEvolve's manual-mode queue in OUTPUT through Headless (plan §10.3)."""
@@ -734,6 +986,7 @@ def bridge_openevolve_command(
                 "max_prompt_bytes": max_prompt_bytes,
                 "cost_usd": cost_usd,
                 "cost_bases": cost_bases.split(",") if cost_bases else None,
+                "no_cost_limit": no_cost_limit or None,
             },
             work_root=work_root,
             binary=binary,
@@ -763,7 +1016,7 @@ def doctor():
                 "run": shutil.which("openevolve-run"),
                 "pinned_commit": "e833158b1732a8cbad19eb1893212495ef9ff194",
             },
-            "phase": 0,
+            "phase": 2,
             "filesystem_assumptions": "local POSIX; not NFS/SMB/9p",
             "notice": "An executable path does not prove its runtime works; start performs a preflight.",
         }

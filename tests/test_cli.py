@@ -26,6 +26,90 @@ class TestCLIBasics:
         assert runner.invoke(cli, ["--help"]).exit_code == 0
 
 
+def test_evolve_editable_install_of_a_local_checkout(tmp_path):
+    from asta.evolve import passthrough
+
+    with (
+        patch.object(passthrough.shutil, "which", side_effect=[None, "/bin/uv"]),
+        patch.object(passthrough.subprocess, "run") as run,
+    ):
+        passthrough.install_editable("universal-evolve", tmp_path)
+    assert run.call_args.args[0] == [
+        "uv",
+        "tool",
+        "install",
+        "--editable",
+        str(tmp_path),
+    ]
+    with (
+        patch.object(passthrough.shutil, "which", return_value="/bin/universal-evolve"),
+        patch.object(passthrough.subprocess, "run") as run,
+    ):
+        passthrough.install_editable("universal-evolve", tmp_path)
+    run.assert_not_called()
+
+
+class TestEvolvePassthrough:
+    @pytest.fixture(autouse=True)
+    def install(self):
+        # Never install the engine on the test machine.
+        with patch("asta.evolve.passthrough.install_editable") as install:
+            yield install
+
+    def test_a_local_checkout_is_installed_editable(
+        self, runner, tmp_path, monkeypatch, install
+    ):
+        source = tmp_path / "engine"
+        source.mkdir()
+        monkeypatch.setenv("ASTA_EVOLVE_SOURCE", str(source))
+        tool = tmp_path / "universal-evolve"
+        tool.write_text("#!/bin/sh\nexit 0\n")
+        tool.chmod(0o755)
+        with patch("asta.utils.passthrough.ensure_tool_installed", return_value=tool):
+            result = runner.invoke(cli, ["evolve", "status", "run"])
+        assert result.exit_code == 0, result.output
+        install.assert_called_once_with("universal-evolve", source)
+
+    def test_command_is_wired_and_preserves_exit_codes(self, runner, tmp_path):
+        tool = tmp_path / "universal-evolve"
+        tool.write_text("#!/bin/sh\nexit 12\n")
+        tool.chmod(0o755)
+        with patch(
+            "asta.utils.passthrough.ensure_tool_installed", return_value=tool
+        ) as ensure:
+            result = runner.invoke(cli, ["evolve", "ask", "run with spaces", "--json"])
+        assert result.exit_code == 12
+        assert ensure.call_args.args[0] == "universal-evolve"
+        assert ensure.call_args.args[3] == "0.1.0"
+
+    def test_real_lower_version_stub_triggers_upgrade(
+        self, runner, tmp_path, monkeypatch
+    ):
+        tool = tmp_path / "universal-evolve"
+        tool.write_text(
+            '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "universal-evolve, version 0.0.9"; exit 0; fi\nexit 99\n'
+        )
+        tool.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tmp_path))
+        with patch(
+            "asta.utils.passthrough.install_tool", return_value=False
+        ) as install:
+            result = runner.invoke(cli, ["evolve", "status", "run"])
+        assert result.exit_code == 1
+        assert "below minimum 0.1.0" in result.output
+        assert install.call_args.kwargs["force"] is True
+        assert install.call_args.args[1] == "local"
+
+    def test_help_uses_asta_name(self, runner, tmp_path):
+        tool = tmp_path / "universal-evolve"
+        tool.write_text('#!/bin/sh\necho "Usage: universal-evolve ask RUN"\n')
+        tool.chmod(0o755)
+        with patch("asta.utils.passthrough.ensure_tool_installed", return_value=tool):
+            result = runner.invoke(cli, ["evolve", "ask", "--help"])
+        assert result.exit_code == 0
+        assert "Usage: asta evolve ask RUN" in result.output
+
+
 class TestFindCommand:
     """Test 'asta literature find' command."""
 

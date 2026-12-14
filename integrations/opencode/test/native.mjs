@@ -7,6 +7,8 @@ import { createServer } from "node:net"
 import { setTimeout as delay } from "node:timers/promises"
 
 export async function verifyNativeRuntime(binary, packageRoot, project, t) {
+  const catalog = JSON.parse(await readFile(join(packageRoot, "dist", "catalog.json"), "utf8"))
+  const total = catalog.skills.length
   const sdk = pathToFileURL(join(packageRoot, "..", "@opencode", "plugin", "dist", "promise", "index.js")).href
   const capture = join(project, "capture.json")
   const fixture = join(project, "capture-plugin")
@@ -116,7 +118,7 @@ export default Plugin.define({
     }
     throw new Error("Asta status event missing from event stream")
   }
-  await statusCommand("list", "0/27 advertised")
+  await statusCommand("list", `0/${total} advertised`)
   const { version } = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"))
   await statusCommand("doctor", `Asta skills version: ${version}`)
   assert.deepEqual((await request(`/api/session/${session.id}/context`)).data, [], "management must not start a model turn or queue transcript input")
@@ -130,11 +132,17 @@ export default Plugin.define({
   }
   const before = await snapshot()
   const initial = await skills()
-  assert.equal(initial.length, 27, `${logs}\n${JSON.stringify((await request(`/api/plugin?${location}`)).data.filter((plugin) => plugin.source.type !== "builtin"))}`)
+  assert.equal(initial.length, total, `${logs}\n${JSON.stringify((await request(`/api/plugin?${location}`)).data.filter((plugin) => plugin.source.type !== "builtin"))}`)
   assert.ok(initial.every((skill) => skill.autoinvoke === false))
   assert.ok(!JSON.stringify(before.request).includes("asta-tools-find-literature"), "disabled descriptor leaked into model request")
   assert.doesNotMatch(JSON.stringify(before.messages), /# Find Literature/)
-  await statusCommand("enable asta-tools-find-literature", "1/27 advertised")
+  const evolveIDs = catalog.skills.filter((skill) => skill.bundle === "asta-evolve").map((skill) => skill.id).sort()
+  await statusCommand("enable-bundle asta-evolve", `${evolveIDs.length}/${total} advertised`)
+  assert.deepEqual((await skills()).filter((skill) => skill.autoinvoke).map((skill) => skill.id).sort(), evolveIDs)
+  const evolvePrompt = await snapshot()
+  for (const id of evolveIDs) assert.ok(descriptors(evolvePrompt).includes(id), `missing native evolve descriptor: ${id}`)
+  await statusCommand("disable-bundle asta-evolve", `0/${total} advertised`)
+  await statusCommand("enable asta-tools-find-literature", `1/${total} advertised`)
   assert.deepEqual((await skills()).filter((skill) => skill.autoinvoke).map((skill) => skill.id), ["asta-tools-find-literature"])
   const enabled = await snapshot()
   function descriptors(snapshot) {
@@ -151,7 +159,7 @@ export default Plugin.define({
   assert.ok(descriptors(enabled).includes('find papers'), "enabled description missing from model request")
   assert.ok(!descriptors(enabled).includes("asta-tools-semantic-scholar"), "unselected dependency advertised")
   assert.doesNotMatch(JSON.stringify(enabled.messages), /# Find Literature/)
-  await statusCommand("disable asta-tools-find-literature", "0/27 advertised")
+  await statusCommand("disable asta-tools-find-literature", `0/${total} advertised`)
   assert.ok((await skills()).every((skill) => !skill.autoinvoke))
   const disabled = await snapshot()
   assert.ok(!descriptors(disabled).includes("find papers"), "disabled description advertised again instead of a removal update")

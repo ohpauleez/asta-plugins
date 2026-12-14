@@ -1,11 +1,13 @@
 # universal-evolve
 
 `universal-evolve` is an evolutionary search engine for programs, algorithms and prompts, in the style of
-AlphaEvolve. You supply a task: candidate files and an evaluator that scores them. The engine decides what to
+AlphaEvolve.
+You supply a task: candidate files and an evaluator that scores them. The engine decides what to
 change next and hands that work to a proposer (an agent, a subagent or a script) as a *packet*. It then evaluates
 whatever comes back and keeps an archive of the best candidates.
+Universal-evolve also supports import/export to other engines (OpenEvolve, ShinkaEvolve, etc.), allowing for a diverse set of strategies.
 
-Three rules shape everything else:
+Three aspects shape the evolution:
 
 - **Only the engine scores.** Proposers return files, never numbers. Every ranked score comes from an evaluator
   launch the engine ran itself, under one fixed *evaluation identity* (the evaluator's code, data, settings,
@@ -15,13 +17,13 @@ Three rules shape everything else:
 - **The record can be audited.** SQLite holds the authoritative state. The open record (`run.json`, the JSONL
   files and `best/`) can be rebuilt from it at any time.
 
-The package is independent of Asta: it needs only Python 3.11 or later, Click and jsonschema, and no provider
+The library/package is independent of Asta: it needs only Python 3.11 or later, Click and jsonschema, and no provider
 credentials. It lives in `asta-plugins/universal-evolve/` until its first release, then moves to its own
 repository.
 
 ## Status
 
-**This is a Phase 0 development build: not released, and not security-certified.**
+**Phases 0–3 development build: not released, not fully accepted, and not security-certified.**
 
 What works:
 
@@ -33,22 +35,27 @@ What works:
 - verification, sealing, finalization and forks;
 - reports (with a best-so-far curve and an optional plot) and the open record;
 - a Headless support library (capability matrix, preflight, option mapping, billing, usage and retries), tested
-  against a fake `headless` binary and the real Python SDK;
+   against a fake `headless` binary and the real Python SDK;
+- the native unattended `run` loop with Headless SDK/CLI and command proposers, durable physical-attempt records,
+  lease renewal, a run lock, bounded retries and process/container cancellation;
+- the `asta evolve` local-development passthrough and `asta-evolve` setup/search/inspection skills in the fork;
 - export to OpenEvolve (pinned commit `e833158b`), a bridge that answers OpenEvolve's prompts through Headless, and
-  import of the result as a run record that can be finalized.
+  import of the result as a run record that can be finalized;
+- Shinka export/import and the policy-enforced Headless shim, including physical attempts and sidecar usage;
+- 2–4 declared objectives, weighted/Chebyshev/lexicographic combinations, bounded Pareto fronts, exact normalized
+  hypervolume, front inspirations and front inspection/verification/finalization;
+- opt-in experimental selection and proposer techniques, auxiliary seed/note calls, and a judge component whose
+  outputs are gates/metrics, never fitness;
+- manifest-driven development comparisons with cost accounting and pre-registered adoption analysis.
 
-What does not exist yet:
+Experimental techniques stay off: fewer than five live replicates cannot establish adoption. A one-replicate
+development matrix ran in full (exploratory; see `benchmarks/DEV_REPORT.md`). Its tasks proved too easy, so plan
+revision 7 replaced them with harder variants and calibration pilots (`benchmarks/calibration/`); one task is still
+open. The locked final matrix has not been authorized or run. See [docs/phase3.md](docs/phase3.md) and
+[benchmarks/](benchmarks/README.md) for scope, limitations and evidence.
 
-- unattended proposers (`run`, and the Headless and command proposers that use the library);
-- export to and import from ShinkaEvolve, and its Headless shim;
-- multi-objective execution;
-- the Asta passthrough and skills;
-- the benchmarks.
-
-Configuration keys for these later features are already in the schemas, but recognizing a key is not support: the
-engine rejects anything it cannot execute.
-
-The defects found by the review of 2026-12-11 have been fixed (plan revision 4). [docs/evidence.md](docs/evidence.md)
+The defects found by the reviews of Phases 0, 2 and 3, and by the development matrix, have been fixed (plan
+revisions 4–7). [docs/evidence.md](docs/evidence.md)
 records what has been tested, and what still blocks a release.
 
 ## Quick start
@@ -91,6 +98,24 @@ it, the engine uses `$XDG_CACHE_HOME/universal-evolve/work`.
 
 `note add` and `inject` bring research context into a run: notes are shown to later packets, and injected
 candidates are scored like any other. Both are recorded and hashed.
+
+## Unattended search
+
+Configure `[proposer]` with `kind = "headless"` (message mode by default) or `kind = "command"`, then start and run.
+`run` also accepts `--agent`, `--model`, `--effort`, `--mode`, `--profile`, `--billing` and `--concurrency`.
+An in-session run needs `--proposer`, and a Headless run needs `budget.cost_usd` or `--no-cost-limit`.
+It prefers the optional Headless Python SDK, falling back to the CLI only when that SDK is absent.
+OpenCode v2 needs the Headless fork 0.7.1 (see [docs/integration.md](docs/integration.md)).
+Every physical call consumes an attempt before launching; prompts, raw responses and normalized usage are
+published under `attempts/a-*/`. Every tell also records a safe raw submission before restoring protected bytes.
+Parse failures are never retried. Cost is counted once per attempt, including failures with reported usage.
+
+Contained Headless uses Docker (a compatible Podman client/service can provide that interface), with a named
+container per attempt and only a filtered environment. It stages named authentication files, never the
+operator's entire configuration or OpenCode database. A DB-backed host login is not automatically portable into the container. Check the image's
+agent version and arrange supported container authentication before live calls. No cooperative fallback occurs.
+In-session physical call counts remain unknown; their histories are explicitly incomplete.
+See [docs/phase2.md](docs/phase2.md) for acceptance evidence and the remaining live-run gates.
 
 ## Trust
 

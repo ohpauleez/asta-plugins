@@ -18,8 +18,10 @@ import re
 import signal
 import subprocess
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .. import headless_usage
 from ..errors import EvolveError
@@ -27,6 +29,9 @@ from ..formats import duration
 
 MINIMUM_HEADLESS = (0, 7, 0)
 SDK_PROTOCOL = 1
+# Fork features (Headless 0.7.1 fork) advertised by `headless capabilities`.
+OPENCODE_V2_FEATURE = "opencode-v2"
+OPENCODE_AUTH_SEED_FEATURE = "opencode-docker-auth-seed"
 # Claude Code accepts --allow none (no tools) from this version on.
 MINIMUM_CLAUDE_FOR_NONE = (2, 1, 299)
 # Linux limits one argument to 128 KiB; argv agents get the prompt as one.
@@ -37,6 +42,9 @@ BILLING_UNAVAILABLE = 78
 PREFLIGHT_FAILED = 7
 # The outer kill fires this long after Headless's own --timeout.
 KILL_MARGIN = 30
+# Headless escalates its agent's group from SIGTERM to SIGKILL after 1 s and
+# finishes after 2 s; wait longer before killing Headless itself.
+TERM_GRACE = 3
 
 
 @dataclass(frozen=True)
@@ -60,7 +68,7 @@ CAPABILITIES = {
     "opencode": Capability(
         False,
         False,
-        "read, webfetch, websearch, codesearch (host-wide); edit, bash and task denied",
+        "read, glob, grep, webfetch, websearch (host-wide); edits, shell, subagents and Code Mode denied",
         "argv",
         False,
     ),
@@ -199,11 +207,14 @@ OPENCODE_WORKSPACE_CONFIG = {
 }
 
 
+def strip_harness(base) -> dict:
+    """A copy of ``base`` without the variables by which a harness marks its session."""
+    return {key: value for key, value in base.items() if key not in HARNESS_SESSION}
+
+
 def environment(invocation: Invocation, base: dict | None = None) -> dict:
     """The agent's environment. Billing goes through HEADLESS_BILLING (the SDK has no argument)."""
-    env = dict(os.environ if base is None else base)
-    for name in HARNESS_SESSION:
-        env.pop(name, None)
+    env = strip_harness(os.environ if base is None else base)
     env.pop("HEADLESS_BILLING", None)
     if invocation.billing:
         env["HEADLESS_BILLING"] = invocation.billing
@@ -216,6 +227,84 @@ def prepare_workspace(invocation: Invocation, workspace: Path):
         config = workspace / "opencode.json"
         if not config.exists():
             config.write_text(json.dumps(OPENCODE_WORKSPACE_CONFIG, indent=2) + "\n")
+
+
+# Headless mounts .config/opencode as a whole. It may contain service credentials,
+# plugins or unrelated secrets, so never seed a container with the real directory.
+# OpenCode v1 keeps provider logins in its XDG data directory; Headless seeds that
+# file only with the fork's opencode-docker-auth-seed feature. OpenCode v2 keeps
+# them in its database, which is never copied.
+AUTH_FILES = {
+    "claude": (".claude/.credentials.json", ".claude/auth.json"),
+    "codex": (".codex/auth.json",),
+    "opencode": (".local/share/opencode/auth.json",),
+    "pi": (".pi/agent/auth.json",),
+    "gemini": (".gemini/oauth_creds.json",),
+}
+
+
+@contextmanager
+def contained_environment(invocation, workspace, base=None):
+    """Stage named authentication files only; never copy host settings or a DB.
+
+    DB-backed native authentication needs a portable container login. Copying the
+    native database would disclose other sessions and invalidate containment.
+    """
+    env = environment(invocation, base)
+    if not invocation.docker:
+        yield env
+        return
+    from ..formats import read_regular
+
+    with TemporaryDirectory(prefix=".ue-auth-", dir=workspace.parent) as temporary:
+        source = Path(env.get("HOME", str(Path.home())))
+        home = Path(temporary)
+        home.chmod(0o700)
+        for relative in AUTH_FILES.get(invocation.agent, ()):
+            try:
+                data = read_regular(source, relative, 1048576)
+            except (OSError, EvolveError):
+                continue
+            destination = home / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+            destination.chmod(0o600)
+        for key in list(env):
+            if key.startswith(("XDG_", "OPENCODE_")) or key in {
+                "CODEX_HOME",
+                "CLAUDE_CONFIG_DIR",
+                "PI_CODING_AGENT_HOME",
+                "GEMINI_HOME",
+                "AWS_PROFILE",
+                "GOOGLE_APPLICATION_CREDENTIALS",
+            }:
+                env.pop(key, None)
+        # Retain front-end transport settings and only this agent's credentials.
+        credentials = {
+            "claude": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
+            "codex": {"OPENAI_API_KEY"},
+            "opencode": {
+                "GITHUB_TOKEN",
+                "GH_TOKEN",
+                "OPENAI_API_KEY",
+                "ANTHROPIC_API_KEY",
+            },
+            "gemini": {"GEMINI_API_KEY", "GOOGLE_API_KEY"},
+        }.get(invocation.agent, set())
+        keep = credentials | {
+            "PATH",
+            "HOME",
+            "LANG",
+            "HEADLESS_BILLING",
+            "DOCKER_HOST",
+            "CONTAINER_HOST",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "NO_PROXY",
+        }
+        env = {key: value for key, value in env.items() if key in keep}
+        env["HOME"] = str(home)
+        yield env
 
 
 def write_schema(directory: Path) -> Path:
@@ -231,6 +320,7 @@ def cli_args(
     *,
     schema_file: Path | None = None,
     print_command: bool = False,
+    container_name: str | None = None,
 ) -> list[str]:
     """CLI arguments (without the executable), per the mapping table in §7.3."""
     args = [invocation.agent, "--prompt-file", str(prompt_file)]
@@ -246,6 +336,9 @@ def cli_args(
     args += ["--work-dir", str(workspace)]
     if invocation.docker:
         args.append("--docker")
+        if container_name:
+            # Headless takes the value as the next argument, not after "=".
+            args += ["--docker-arg", "--name=" + container_name]
     if invocation.acp_agent:
         args += ["--acp-agent", invocation.acp_agent]
     if invocation.acp_command:
@@ -263,6 +356,7 @@ def sdk_kwargs(
     *,
     schema_file: Path | None = None,
     base_env: dict | None = None,
+    container_name: str | None = None,
 ) -> dict:
     """Keyword arguments for ``headless_cli.AsyncHeadless.run`` (or ``Headless.run``)."""
     kwargs = {
@@ -288,6 +382,8 @@ def sdk_kwargs(
         kwargs["acp_agent"] = invocation.acp_agent
     if invocation.acp_command:
         kwargs["acp_command"] = invocation.acp_command
+    if invocation.docker and container_name:
+        kwargs["docker_args"] = ["--name=" + container_name]
     return kwargs
 
 
@@ -345,12 +441,33 @@ def preflight(
     )
     if invocation.agent not in capabilities.get("agents", []):
         _refuse(f"headless_does_not_know_agent: {invocation.agent}")
+    features = sorted(capabilities.get("features") or [])
     check = _sdk_data(_call(binary, ["--check", "--sdk-format", "json"], env), "check")
     row = next(
         (a for a in check.get("agents", []) if a.get("agent") == invocation.agent), None
     )
     if not row or not row.get("available"):
         _refuse(f"agent_unavailable: {invocation.agent}")
+    notes = []
+    if invocation.agent == "opencode":
+        found = _version(str(row.get("version")))
+        if (
+            not invocation.docker
+            and found
+            and found[0] >= 2
+            and OPENCODE_V2_FEATURE not in features
+        ):
+            # Upstream 0.7.0 passes v1-only flags, and a v2 background service
+            # ignores the read-only permissions Headless supplies.
+            _refuse(
+                f"headless_lacks_opencode_v2_support: OpenCode {row.get('version')} "
+                "needs the Headless fork 0.7.1 or later"
+            )
+        if invocation.docker and OPENCODE_AUTH_SEED_FEATURE not in features:
+            notes.append(
+                "this Headless does not seed OpenCode's auth.json into containers; "
+                "only API-key variables can authenticate"
+            )
     if invocation.agent == "claude" and invocation.allow == "none":
         found = _version(str(row.get("version")))
         if found is None or found < MINIMUM_CLAUDE_FOR_NONE:
@@ -369,7 +486,13 @@ def preflight(
         printed = _call(
             binary,
             cli_args(
-                invocation, workspace, prompt, schema_file=schema, print_command=True
+                invocation,
+                workspace,
+                prompt,
+                schema_file=schema,
+                print_command=True,
+                # Exercise the attempt's exact container-name arguments.
+                container_name="ue-preflight" if invocation.docker else None,
             ),
             env,
         )
@@ -387,11 +510,13 @@ def preflight(
     return {
         "headless_version": ".".join(map(str, version)),
         "sdk_protocol": SDK_PROTOCOL,
+        "features": features,
         "agent": row,
         "docker": docker if invocation.docker else None,
         "effective": effective,
         "invocation": asdict(invocation),
         "capability": asdict(CAPABILITIES[invocation.agent]),
+        "notes": notes,
     }
 
 
@@ -429,6 +554,7 @@ def run_cli(
     binary: str = "headless",
     prompt_file: Path | None = None,
     env: dict | None = None,
+    container_name: str | None = None,
 ) -> Attempt:
     """One attempt through the CLI. The outer kill fires at timeout + ``KILL_MARGIN`` s."""
     prompt_file = prompt_file or workspace / "packet.md"
@@ -437,7 +563,16 @@ def run_cli(
     start = time.monotonic()
     try:
         process = subprocess.Popen(
-            [binary, *cli_args(invocation, workspace, prompt_file, schema_file=schema)],
+            [
+                binary,
+                *cli_args(
+                    invocation,
+                    workspace,
+                    prompt_file,
+                    schema_file=schema,
+                    container_name=container_name,
+                ),
+            ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -462,8 +597,7 @@ def run_cli(
             timeout=invocation.timeout_seconds + KILL_MARGIN
         )
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        stdout, stderr = process.communicate()
+        stdout, stderr = _terminate(process)
         return Attempt(
             number,
             "timeout",
@@ -474,10 +608,32 @@ def run_cli(
             time.monotonic() - start,
             stderr[-4000:],
         )
+    except BaseException:
+        # The caller was signalled; this CLI has its own session. SIGTERM first so
+        # Headless forwards it to the agent's detached group before it exits.
+        _terminate(process)
+        raise
     message, usage = headless_usage.from_stdout(stdout)
     return _classify(
         number, process.returncode, message, usage, time.monotonic() - start, stderr
     )
+
+
+def _terminate(process) -> tuple[str, str]:
+    """SIGTERM Headless's group, then SIGKILL after ``TERM_GRACE`` seconds."""
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        return process.communicate(timeout=TERM_GRACE)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    return process.communicate()
 
 
 async def run_sdk(
@@ -487,8 +643,14 @@ async def run_sdk(
     number: int = 1,
     binary: str | None = None,
     env: dict | None = None,
+    container_name: str | None = None,
 ) -> Attempt:
-    """One attempt through the Python SDK (``pip install universal-evolve[headless]``)."""
+    """One attempt through the Python SDK (``pip install universal-evolve[headless]``).
+
+    The SDK starts from ``os.environ`` and only adds ``env`` to it, so it cannot
+    remove a variable. Callers that need an exact environment (contained
+    proposers) must replace ``os.environ`` first, as the disposable worker does.
+    """
     from headless_cli import (
         AsyncHeadless,
         HeadlessError,
@@ -500,7 +662,14 @@ async def run_sdk(
     prompt = (workspace / "packet.md").read_text()
     prepare_workspace(invocation, workspace)
     schema = write_schema(workspace) if invocation.output_schema else None
-    kwargs = sdk_kwargs(invocation, workspace, prompt, schema_file=schema, base_env=env)
+    kwargs = sdk_kwargs(
+        invocation,
+        workspace,
+        prompt,
+        schema_file=schema,
+        base_env=env,
+        container_name=container_name,
+    )
     start = time.monotonic()
 
     def failed(outcome, retryable, detail, code=None):
@@ -518,7 +687,7 @@ async def run_sdk(
     try:
         client = AsyncHeadless(binary, env=kwargs["env"])
         result = await client.run(invocation.agent, **kwargs)
-    except subprocess.TimeoutExpired as exc:
+    except (subprocess.TimeoutExpired, TimeoutError) as exc:
         return failed("timeout", True, exc)
     except (HeadlessNotFoundError, HeadlessVersionError, HeadlessProtocolError) as exc:
         # The installation is wrong, which no retry fixes.

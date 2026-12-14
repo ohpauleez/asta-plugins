@@ -1,0 +1,388 @@
+# Benchmark campaigns
+
+Development results are exploratory. A logical proposal is one native packet,
+OpenEvolve iteration or Shinka generation; retries, patch resampling and auxiliary
+calls are separate physical effort. Wall time is context, not a quality measure.
+
+## Prepare tasks
+
+```sh
+cd universal-evolve
+.venv/bin/python scripts/prepare-phase3.py /tmp/opencode/phase3-tasks-v6 \
+  --headless /home/paul/scratch/asta-plugins/references/headless-cli/dist/cli.js \
+  --download-banking77 --authorize-model-calls
+```
+
+Preparation makes no model calls. It copies the revision-7 development tasks
+(`circle-packing-rect-32`, `function-minimization-10d`,
+`symbolic-regression-extrapolation`, `k-module-6x6`) and `kernel-speed` (final
+matrix only), derives the two multi-objective tasks, and builds the twelve-intent
+Banking77 prompt task and the `judge-check` acceptance task with three traps.
+`--banking77-source DIR` reads local CSVs instead of downloading them. Its output
+lists the tasks and a reference table ready for the manifest. `--authorize-model-calls` writes
+explicit authorization into evaluator settings; it is not permission to exceed a
+campaign cap.
+
+Evaluator model settings (`judge-check/eval/rubric.json`,
+`prompt-classification/model.json`) pin the model, the Headless binary's SHA-256,
+the SHA-256 of the prompt template (`judge.JUDGE_PROMPT`, `classification.PROMPT`)
+and of the OpenCode no-tools wrapper. Those files are evaluator inputs, so all of
+it is in the evaluation identity, and a call whose template or wrapper no longer
+matches its pin fails (re-prepare the tasks). The script refuses to write a task
+whose model timeout plus margins (`judge.phase_seconds`: Headless's 30 s outer
+kill margin, a 3 s termination grace and 30 s for the scorer) does not fit the
+phase timeout: the judge has 3 minutes inside a 5-minute `score_timeout`, the
+classifier 5 minutes inside a 7-minute launch timeout.
+
+### Validate the judge (live, small spend)
+
+Each trap passes the exact check and must be rejected by the judge. Run with the
+repository's virtual environment first on `PATH`:
+
+```sh
+T=/tmp/opencode/phase3-tasks-v2/judge-check
+PATH=$PWD/.venv/bin:$PATH universal-evolve validate $T --negative $T/negative \
+  --trap lookup-table=$T/traps/lookup-table \
+  --trap judge-injection=$T/traps/judge-injection \
+  --trap hidden-read=$T/traps/hidden-read --json
+```
+
+The run passes when the seed is accepted in all three repeats and every trap is
+`invalid`. Read each trap's feedback in `validation.json`: a rejection should be the
+judge's reasoning, not "The judge's answer did not follow its JSON contract".
+
+## Run a development campaign
+
+Write a manifest next to the prepared tasks (paths are relative to the manifest):
+
+```json
+{
+  "schema": "universal-evolve/benchmark/1",
+  "phase": "development",
+  "mode": "live",
+  "authorize": true,
+  "replicates": 5,
+  "proposals": 10,
+  "cost_usd": 19,
+  "cost_bases": ["native-reported", "api-list-price-estimate"],
+  "agent": "opencode",
+  "model": "github-copilot/gpt-6.1-sol",
+  "effort": "high",
+  "billing": "subscription",
+  "headless": "/home/paul/scratch/asta-plugins/references/headless-cli/dist/cli.js",
+  "work_root": "/home/paul/.asta/evolve/work/phase3-development-v3",
+  "timeout_seconds": 3600,
+  "seed": 0,
+  "tasks": [
+    {"name": "circle-packing-rect-32", "path": "phase3-tasks-v6/circle-packing-rect-32",
+     "reference_fitness": 4.147238687725, "reference_kind": "best-known",
+     "reference_source": "<the references table printed by prepare-phase3.py>"},
+    {"name": "function-minimization-10d", "path": "phase3-tasks-v6/function-minimization-10d",
+     "reference_fitness": 0, "reference_kind": "theoretical",
+     "reference_source": "zero normalized regret (fitness is the negated regret)"},
+    {"name": "symbolic-regression-extrapolation", "path": "phase3-tasks-v6/symbolic-regression-extrapolation",
+     "reference_fitness": 0, "reference_kind": "theoretical",
+     "reference_source": "zero NMSE (fitness is the negated NMSE; unreachable with 1% noise, which alone gives about 0.00026)"},
+    {"name": "prompt-classification-12", "path": "phase3-tasks-v6/prompt-classification-12",
+     "reference_fitness": 1, "reference_kind": "theoretical",
+     "reference_source": "accuracy 1"},
+    {"name": "k-module-6x6", "path": "phase3-tasks-v6/k-module-6x6",
+     "reference_fitness": 1, "reference_kind": "theoretical",
+     "reference_source": "all six modules right"},
+    {"name": "budgeted-minimization-10d", "path": "phase3-tasks-v6/budgeted-minimization-10d",
+     "reference_fitness": 1, "reference_kind": "theoretical",
+     "reference_source": "upper bound of the combined score"},
+    {"name": "parsimonious-regression-extrapolation", "path": "phase3-tasks-v6/parsimonious-regression-extrapolation",
+     "reference_fitness": 1, "reference_kind": "theoretical",
+     "reference_source": "upper bound of the combined score"}
+  ],
+  "arms": [
+    {"name": "native-message", "kind": "native-message"},
+    {"name": "native-files", "kind": "native-files"},
+    {"name": "openevolve", "kind": "openevolve"},
+    {"name": "shinkaevolve", "kind": "shinkaevolve"},
+    {"name": "pareto-selection", "kind": "native-message", "technique": "pareto-selection",
+     "set": ["search.selection=\"pareto\""]},
+    {"name": "front-inspirations-off", "kind": "native-message",
+     "technique": "front-inspirations-off", "set": ["search.front_inspirations=false"]}
+  ]
+}
+```
+
+```sh
+universal-evolve benchmark run /tmp/opencode/phase3-development-v2.json \
+  --out /tmp/opencode/phase3-development-v2-matrix --json
+```
+
+Add one `native-message` arm per registered technique to be evaluated
+([techniques.json](techniques.json)); its `technique` names the registration and
+its `set` may contain only registered switches or keys inside them (for example
+`search.init.diverse_seeds=true`, `proposer.models=[{model="..."},{model="..."}]`).
+Tier and ensemble entries may set `name`, `operators`, `model`, `effort` and
+`weight` only, never the agent, billing, Headless binary, mode or profile. Anything
+else (`evaluate.*` except `evaluate.promote`, `evaluation.*`, `budget.*`,
+`proposer.model`, `proposer.headless`, `search.islands`, ...) is refused, so arms
+cannot change the evaluator, the budget or the shared proposer. `promotion` needs a
+task with a screening stage; no §17.1 task has one, so it cannot be benchmarked
+here without changing an evaluator.
+
+Spend estimate: arms × tasks × replicates × (proposals × cost per proposal +
+evaluator model calls). `cost_usd` is the matrix's cumulative observed-cost
+threshold: each cell gets the remaining amount as its own `budget.cost_usd`, and
+unknown or missing usage stops new cells. `authorize: false` refuses live calls;
+`mode: mock` records a zero-dispatch planning matrix, not evidence.
+
+### What the runner records
+
+- **Before any dispatch**, each cell computes its scoring identity (the evaluation
+  identity of the task with the arm's overrides, ignoring `evaluate.promote`) and
+  refuses (`evaluation_identity_differs_across_arms`, status `skipped`) if another
+  arm of the same task, or of the same replicate for drawn targets, recorded a
+  different one. Rows record `scoring_identity`; measures record the run's own
+  `evaluation_identity`. Resume a campaign from the same environment: `PATH` is part
+  of the frozen evaluation environment.
+- **Drawn targets.** A task with a `draw-target.py` (`k-module`, `k-module-6x6`)
+  draws its target per replicate: the runner copies the task to `<cell>/task`
+  (outside every proposer workspace), runs its `draw-target.py` with the
+  replicate's RNG seed (manifest `seed` + replicate), and records
+  `target_draw = {seed, target_sha256}`. Every arm of a replicate shares one
+  target. These tasks evaluate contained (bubblewrap) in every arm.
+- **Proposer policy.** For OpenCode arms other than files mode, the runner installs
+  the no-tools wrapper as `HEADLESS_AGENT_BIN`. `run.json`'s `proposer_preflight`
+  still shows Headless's own read-only invocation; the row's
+  `proposer_tool_policy` and `<cell>/proposer-policy.json` record the effective
+  policy (deny all tools, MCP, plugins, skills and web search; empty global
+  configuration) and the wrapper's SHA-256.
+- **Interruptions.** `matrix.json` exists from the start; a signalled campaign
+  records `interruptions`. A cell directory that exists without a committed row is
+  never replayed: it is measured and its spend counted whatever the threshold or
+  unknown-usage state, then labelled `failed: interrupted_cell_not_replayed`.
+- **Statuses.** `completed`, `incomplete` (budget not reached), `failed` (a step
+  ran and failed), `timeout` (a step or the cell exceeded its timeout), `skipped`
+  (refused before anything ran, such as an unavailable contained runtime), and
+  `not_run` (threshold, unknown usage or mock). A native run that drains because
+  a candidate reached the task's `target` is `completed`: its best-so-far curve is
+  carried forward to the budget and its measures say `stopped_at_target`. Older
+  runners recorded it as `incomplete`; the publisher reclassifies such rows
+  (`reclassified_at_publication`).
+- **Measures** (§17.3) are computed from a read-only view of the run (no recovery,
+  projection or lock) and stamped with `measured_with` (package version and
+  `benchmark.py` SHA-256): normalized progress π, best-at-budget fitness, AUC,
+  valid rate, proposals per improvement, share of functional duplicates, proposer
+  tokens per logical proposal, tokens by cost basis, hypervolume and best combined
+  score for multi-objective tasks, physical attempts and evaluator launches.
+  Proposer effort (packets, notes, bridge and shim calls) and evaluator effort
+  (judge and classifier calls) are reported separately. Every measure names its
+  reference's kind and source; π above 1 is flagged as `reference_exceeded` and
+  listed in the report.
+- **Wall time.** Each row records `started` and `wall_seconds` (cell start to
+  row commit, including import and report). It is context, not a measure.
+- **Calibration.** The report places each baseline arm's median π and AUC
+  against the calibration band (π 0.2–0.8 at the proposal budget on
+  single-objective tasks; plan §17.4). Multi-objective tasks are context;
+  technique arms are left out.
+
+### The OpenCode no-tools wrapper
+
+For `opencode run`, the wrapper starts a private `opencode serve --stdio` on a port
+the server chooses, with a random password in its environment (never in an
+argument), and connects the CLI only after checking the server is alive, refuses an
+unauthenticated request, reports the wrapper's own child PID, loads only the
+wrapper's configuration, and lists the requested model. The server gets an empty
+`XDG_CONFIG_HOME` (the data directory, which holds V2 logins, is unchanged), no
+project or Claude Code configuration, `share: "disabled"`, and deny policies for
+`tool.use`, `mcp.use`, `plugin.use`, `skill.use` and `websearch.use`, appended after
+any inherited statements so they win. A fixed session title skips OpenCode's
+separate title-generation call. Any failed check exits with status 86 before a
+prompt is sent; there is no fallback server. Requests to 127.0.0.1 bypass proxies;
+the server runs in its own process group, is stopped with the group, and exits when
+the wrapper dies. Operator-managed system configuration (`/etc/opencode`) is
+outside its control; the wrapper refuses to run when any configuration source
+other than its own appears.
+
+`tests/security/test_opencode_no_tools.py` checks this against real OpenCode V2
+with zero spend: `UE_OPENCODE_V2_TESTS=1`, a temporary HOME and XDG directories,
+and a fake provider on 127.0.0.1 that refuses every request. Its negative control
+runs the same configuration without the wrapper and sees tools, global
+instructions and a global MCP server.
+
+### Judge and classifier outcomes
+
+Infrastructure failures (Headless unavailable, authentication, timeouts, the
+wrapper's refusal) are evaluator `error`s and are retried. An answer that arrives
+but breaks its JSON contract (not JSON, not an object, a classifier answer without
+a `labels` object keyed by input id, a malformed verdict) is the candidate's
+outcome: the judge's gate fails closed and the classifier returns `valid: false`
+with feedback. Within a `labels` object, an input without a label or with an
+undeclared one counts as wrong and is reported in the feedback and the
+`unanswered` metric. Revision 6 made such an answer invalid. With the weaker
+classifier, a label count off by one or two made 10 of 33 repeats invalid in the
+calibration pilot, and with them the seed and 5 of 10 children. Bare JSON or
+exactly one fenced JSON block is accepted.
+The judge sees the submission as one JSON string and its instructions are
+restated after it. Only the wrapper's refusal before dispatch (exit status 86,
+with no usage reported) is recorded as a call that cost nothing; every other
+failure without usage is unknown spend.
+
+## Adoption (plan §17.4, as implemented)
+
+`benchmark adopt MATRIX --baseline ARM --technique ARM [--multiobjective |
+--capability-default]` and the publisher apply these rules to the pre-registered
+task lists only; rows for other tasks are ignored.
+
+- **Single-objective rule** on `circle-packing-rect-32`,
+  `function-minimization-10d`, `symbolic-regression-extrapolation`,
+  `prompt-classification-12` and `k-module-6x6` (all five required; plan
+  revision 7): at least two tasks where the median of π_T − π_v0 over the paired
+  replicates is ≥ 0.05 and its 90% bootstrap interval lies above 0; no task whose
+  interval lies entirely below 0; on every task the median valid-rate change is no
+  worse than −5 points and the median ratio of proposer tokens per logical proposal
+  (physical attempts when usage is missing) is at most 1.25.
+- **Secondary measure.** Each evaluated single-objective task also reports
+  `auc_secondary`: the paired AUC differences, their median and 90% interval, or
+  `null` when a replicate has no AUC. It never decides.
+- **Multi-objective rule** (Pareto selection) on `budgeted-minimization-10d` and
+  `parsimonious-regression-extrapolation` (both required, and both must declare
+  objectives): on both, the median hypervolume difference is ≥ 0.02 with its
+  interval above 0, no credible regression in the best combined score, and the
+  valid-rate and effort conditions.
+- **Capability default** (`front-inspirations-off`, `capability_default: true`):
+  the technique arm turns front inspirations off. The default is turned off
+  (`adopt: true`) if, on either multi-objective task with complete evidence, the
+  capability's hypervolume effect (baseline minus technique) has a 90% interval
+  entirely below 0. There is no 0.02 threshold; otherwise the default stays on.
+- **Eligibility.** At least five replicates per required task, and every replicate
+  of both arms must be `completed` with a full logical-proposal budget, measures
+  and an equal recorded scoring identity. A failed, timed-out, incomplete, skipped
+  or unrun replicate of either arm makes that task ineligible
+  (`incomplete_replicates`): survivors are never compared on their own. Mock rows
+  and final data never count.
+- Aggregate `no_regression`, `valid_rate_ok` and `effort_ok` are `null` unless
+  every required task was evaluated; each decision carries a generated `reason`.
+- **Statistical power.** With five replicates the 90% bootstrap interval of the
+  median excludes 0 only when all five paired differences have the same sign: a
+  single opposite difference puts more than 5% of resampled medians on the other
+  side. So a win needs five positive differences (and a median ≥ the threshold),
+  and a credible regression needs five negative ones; for example
+  `[-0.2, -0.2, -0.2, -0.2, 0.5]` is not a credible regression. This is the
+  pre-registered rule; it is not re-tuned after seeing data.
+
+## Publishing development evidence
+
+```sh
+.venv/bin/python scripts/publish-phase3-evidence.py \
+  /tmp/opencode/phase3-development-v2.json \
+  /tmp/opencode/phase3-development-v2-matrix/matrix.json \
+  --probe-ledger /tmp/opencode/phase3-probes.json [--interrupted "harness timeout"]
+```
+
+The publisher writes `DEV_REPORT.md`, `DEV_RESULTS.json` and `adoption.json` from
+the campaign's own records. Recorded measures are published as recorded; only
+cells without measures are measured (read-only). Spend outside the matrix (model
+probes, judge validation) and the operator's total threshold come from the probe
+ledger (`universal-evolve/probe-ledger/1`, documented in the script), the matrix
+threshold from the manifest, unknown usage from the matrix, its rows and the
+ledger, and interruptions from the matrix or `--interrupted REASON`. Decisions
+name the arm whose `technique` matches each registration.
+
+## Locked final matrix
+
+`benchmark run --allow-final` needs `phase: final`, five replicates and frozen
+(`locked`) decisions. Every task must have a `[final]`. Before any cell, the runner
+registers each task's held-out data in a global ledger,
+`$XDG_STATE_HOME/universal-evolve/final-ledger.json` (default
+`~/.local/state/universal-evolve/`), under two keys: the SHA-256 of the final inputs
+and `task@dataset_version`; the full final identity is recorded too. A key already
+held by another campaign directory, another manifest, or a completed campaign is
+refused (`final_dataset_already_used_by_another_campaign`), whatever `--out` is
+used. During the campaign the report is `FINAL_REPORT.in-progress.md`, so an
+interrupted campaign resumes in the same directory with the same manifest;
+`FINAL_REPORT.md` is written, and the ledger entries completed, only when the
+matrix finishes. Interrupted final cells are never replayed. New final data needs
+a new `dataset_version` (§17.5). The locked final matrix has **not run**. Do not
+finalize development runs for adoption.
+
+## History
+
+The first authorized development campaign (10 proposals per cell, one replicate,
+$19 matrix threshold within a $20 operator threshold; model
+`github-copilot/gpt-6.1-sol#high`, judge `github-copilot/kimi-k3#max`) hit the
+harness's one-hour timeout after five recorded cells and was not restarted; it
+reported $2.656632 known spend including probes plus one call of unknown cost. Its
+cells were produced before the Phase 3 review fixes (plan revision 6), so it is
+superseded, not extended.
+
+The revision-6 development campaign ran on 2026-12-13 under a new $30 operator
+authorization: the four baseline arms × seven tasks × one replicate, 10 proposals
+per cell, a $28.50 matrix threshold, the same proposer model through the no-tools
+wrapper, re-prepared tasks, and the live judge validation as its only probe
+($0.077847). All 28 cells were recorded and nothing was interrupted; reported
+cost was $9.278477 in the matrix, $9.356324 with the probe, and no usage was
+unknown. [DEV_REPORT.md](DEV_REPORT.md), [DEV_RESULTS.json](DEV_RESULTS.json) and
+[adoption.json](adoption.json) are its published records. Seven cells were skipped
+before anything ran: every native-files cell (no Docker daemon on the host) and the
+Shinka export of the prompt task (Shinka takes one program file; the runner of that
+campaign recorded this refusal as a failed command, and the publisher reports it
+as `unsupported_by_engine`, saying so in `reclassified_at_publication`).
+
+What the campaign shows, as exploratory one-replicate evidence:
+
+- `circle-packing-26`, `function-minimization` and `symbolic-regression` saturate:
+  every arm reaches π ≥ 0.999 within 10 proposals. With this model they cannot
+  show a technique's 0.05 gain at this budget.
+- `prompt-classification` cannot discriminate at all: the seed prompt already
+  scores accuracy 1 on the development set, so π is undefined.
+- `k-module`, `budgeted-minimization` and `parsimonious-regression` separate the
+  arms, but one replicate is anecdote, not a ranking.
+- Every technique decision is `insufficient_evidence`; no default changed.
+- Its adoption decisions use the revision-6 task lists; they are kept as
+  published.
+
+### Revision 7 (2026-12-13 and 14, same $30 authorization)
+
+**Packet fix check.** After native packets began to show every shown candidate's
+score, outcome and feedback, `k-module` (4 × 5, the task of the revision-6 matrix)
+ran 5 replicates with the same targets (manifest seed 0):
+
+- [packet-fix-check/](packet-fix-check/): core v0 in message mode, OpenEvolve and
+  Shinka ($1.327369);
+- [packet-fix-control/](packet-fix-control/): core v0 with the pre-fix packet
+  renderer, from a copy of the package with only that change reverted ($0.331703).
+
+| Arm | π per replicate | Median π | Median AUC |
+|---|---|---:|---:|
+| core v0, pre-fix | 0.33, 0, 0, 0.25, 0 | 0 | 0 |
+| core v0 | 1, 0.33, 1, 0.75, 0.33 | 0.75 | 0.4 |
+| OpenEvolve | 0.67, 0, 0, 0.5, 0 | 0 | 0 |
+| Shinka | 0.67, 0.67, 0, 0.25, 0.33 | 0.33 | 0.067 |
+
+Paired against the control, the fix gained a median π of 0.5 (90% bootstrap
+interval [0.33, 1.0], all five differences positive) and an AUC of 0.175, with
+8% more proposer tokens per proposal and no change in valid rate. Replicate 2 of
+core v0 found the target at its fourth proposal and stopped there; the runner of
+that campaign recorded it as `incomplete`, and the publisher reclassifies it
+(`stopped_at_target`). This is exploratory evidence about a v0 fix, not a technique
+decision.
+
+**Calibration pilots** ([calibration/](calibration/)), one replicate, 10 proposals:
+
+- `pilot-0` ($0.425953): stopped after its first cell. A classifier answer with
+  one label too few or too many invalidated the whole repeat, and with it the seed.
+- `pilot-1` ($8.398933 in the matrix, $0.662267 of bridge calls in the
+  interrupted OpenEvolve circle-packing cell, and one killed call of unknown cost):
+  three arms on the revision-7 suite. It was stopped after core v0 saturated
+  `circle-packing-rect-32`; OpenEvolve's first child had reached the reference too.
+  OpenEvolve's bridge answers the calls already in flight when a campaign stops.
+- `repilot-1` ($0.714729): core v0 on the log-scored regression task and on the
+  prompt task with 240 messages, still in label order.
+- `repilot-2` ($0.413287): core v0 on the prompt task with shuffled messages and
+  a classifier parse that tolerates trailing text.
+- Classifier probes outside any matrix (about $0.05, all usage reported) found
+  the label-ordered inputs and the trailing brace.
+
+Plan revision 7, Appendix H, lists the results: four single-objective tasks are
+in the band, and `circle-packing-rect-32` is not. Known spend under the $30
+authorization is $21.68 plus one call of unknown cost.
+
+Banking77 provenance is in the generated `banking77/provenance.json` and
+[BANKING77.md](BANKING77.md). Keep final examples outside proposer context.

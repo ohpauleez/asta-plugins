@@ -1,0 +1,23 @@
+{
+  "schema": "universal-evolve/technique-registration/1",
+  "phase": "development",
+  "default_changes_authorized": false,
+  "registrations": [
+    {"name": "diverse-seeds", "switch": "search.init.diverse_seeds"},
+    {"name": "immediate-repair", "switch": "search.repair.immediate"},
+    {"name": "research-trigger", "switch": "search.research.after"},
+    {"name": "explore", "switch": "search.explore"},
+    {"name": "proposer-tiers", "switch": "proposer.tiers"},
+    {"name": "proposer-ensemble", "switch": "proposer.models"},
+    {"name": "island-models", "switch": "search.island_models"},
+    {"name": "cost-aware-ucb", "switch": "search.bandit"},
+    {"name": "exploit-preset", "switch": "search.preset"},
+    {"name": "periodic-notes", "switch": "search.notes.interval"},
+    {"name": "map-elites-cells", "switch": "search.archive"},
+    {"name": "behavior-dedup", "switch": "search.dedup"},
+    {"name": "promotion", "switch": "evaluate.promote", "note": "Needs a screening stage; no §17.1 task has one, and arms cannot add stages."},
+    {"name": "pareto-selection", "switch": "search.selection", "multiobjective": true},
+    {"name": "front-inspirations-off", "switch": "search.front_inspirations", "multiobjective": true, "capability_default": true}
+  ],
+  "rule": "Plan revision 5, section 17.4, as implemented by universal_evolve.benchmark.adoption. Single-objective registrations: circle-packing-26, function-minimization, symbolic-regression, prompt-classification and k-module, all required. multiobjective registrations: budgeted-minimization and parsimonious-regression, both required and declaring objectives. capability_default registrations name the arm that turns a default-on capability off; the default is turned off when the capability's hypervolume effect is credibly negative (90% interval below 0) on either multi-objective task. Five paired live replicates; every replicate of both arms must complete its budget with equal scoring identities. Mock, partial-budget and final data cannot adopt. Arms may set only these switches (or keys inside them)."
+}
