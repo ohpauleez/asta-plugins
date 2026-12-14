@@ -29,6 +29,7 @@ COLLECTIONS = (
     "products",
     "finals",
     "usage",
+    "attempts",
 )
 # Limits drain a run: no new packets, but leases and evaluations finish normally.
 DRAIN_REASONS = frozenset({"proposals", "evaluations", "wall", "stagnation", "target"})
@@ -265,6 +266,10 @@ def packet_outcome(state: dict, packet: dict, outcome: str, reason=None):
         "packet_resolved",
         {"packet": packet["id"], "outcome": outcome, "reason": reason},
     )
+    if state["run"]["config"]["search"].get("bandit") == "ucb":
+        from .techniques import reward
+
+        reward(state, packet)
 
 
 def request_drain(state: dict, reason: str):
@@ -373,7 +378,11 @@ def usage(state: dict, records: list[dict], source: dict) -> list[str]:
             run["observed_cost"] += record["cost"]
         if (
             budget["cost_usd"] > 0
-            and record["usage_status"] == "missing"
+            and (
+                record["usage_status"] == "missing"
+                or record["usage_status"] != "not_applicable"
+                and record.get("cost") is None
+            )
             and budget["unknown_cost"] == "stop"
         ):
             request_stop(state, "unknown_cost")
@@ -695,6 +704,12 @@ class Store:
             if packet["operator"] == "fix":
                 parent = state["candidates"][packet["parents"][0]]
                 parent["repair_attempts"] = parent.get("repair_attempts", 0) + 1
+                # Immediate repair caps the fix packets per root failure (§14).
+                if run["config"]["search"].get("repair", {}).get("immediate"):
+                    root = parent.get("repair_root") or parent["id"]
+                    state["packets"][packet["id"]]["repair_root"] = root
+                    chain = state["candidates"][root]
+                    chain["chain_repairs"] = chain.get("chain_repairs", 0) + 1
             maintenance(state)
 
     def renew_packet(self, pid: str, by: str):
@@ -707,7 +722,9 @@ class Store:
                 raise EvolveError("lease_not_held", 11)
             if duration(by) <= 0:
                 raise EvolveError("renewal_must_be_positive", 2)
-            packet["lease_epoch"] += duration(by)
+            # Renewal sets a floor, never stacks: a retried renew is idempotent
+            # and a dead holder's lease expires within one renewal period.
+            packet["lease_epoch"] = max(packet["lease_epoch"], now() + duration(by))
             packet["lease_expires"] = timestamp(packet["lease_epoch"])
             result = {"id": pid, "lease_expires": packet["lease_expires"]}
         return result

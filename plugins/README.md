@@ -6,6 +6,7 @@ Installable plugins, discoverable via `.claude-plugin/marketplace.json`:
 - **`asta-flows/`** — multi-step research workflow built on top of Asta (`asta-flows`). **Requires `asta-tools`.**
 - **`asta-flows/`** — autonomous research planning built on top of Asta (`asta-flows`). **Requires `asta-tools`.**- 
 - **`asta-dev/`** — skills for working on Asta itself (`improve-skills`, `research-challenge`). **Requires `asta-tools`.**
+- **`asta-evolve/`** — validated tasks, evolutionary search and result inspection (`evolve-setup`, `evolve`, `evolve-inspect`). **Requires `asta-tools` and `asta-flows`.** Uses the unreleased local `universal-evolve` engine through `asta evolve`; no hosted engine install is promised yet.
 
 ## Installing
 

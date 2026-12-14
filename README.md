@@ -34,13 +34,18 @@ user to pursue open questions in a long-range research plan.
 ### asta-dev
 Skills for developers wishing to contribute to the `asta-tools` or `asta-flows` plugins 
 
-### universal-evolve (in development)
+### asta-evolve and universal-evolve (in development)
 
 [universal-evolve](universal-evolve/README.md) is an independent evolutionary search engine for programs,
 algorithms and prompts, in the style of AlphaEvolve. Proposers suggest changes, and only the engine's own
 evaluator runs can score them. It is being developed in this repository. Phase 0 (the evaluator, run state,
-records, templates and example tasks) and Phase 1 (export to, and import from, OpenEvolve) are implemented but not
-yet accepted. It is not yet a marketplace bundle or an `asta evolve` command. Its status and remaining release gates are in
+records, templates and example tasks), Phase 1 (OpenEvolve compatibility), and the Phase 2 native loop and Asta
+integration are implemented, with acceptance gates still open. The new **asta-evolve** bundle provides
+`evolve-setup`, `evolve`, and `evolve-inspect`, depending on `asta-tools` and `asta-flows`.
+`asta evolve` uses an installed engine or this checkout's local package; set `ASTA_EVOLVE_SOURCE` for another
+engine checkout. No hosted engine repository/tag is configured yet. Install locally with
+`uv tool install /absolute/path/to/asta-plugins/universal-evolve --with headless-cli`.
+Its status and remaining release gates are in
 [universal-evolve/docs/evidence.md](universal-evolve/docs/evidence.md).
 
 ## Installation
@@ -61,11 +66,12 @@ npx skills add allenai/asta-plugins -g -a opencode
 > /plugin install asta-flows      # optional, for multi-step workflows
 > /plugin install asta-assistant  # optional, for autonomous research
 > /plugin install asta-dev        # optional, for contributors
+> /plugin install asta-evolve     # optional, evaluator-owned evolutionary search
 ```
 
 `asta-flows`, `asta-assistant` and `asta-dev` require `asta-tools`. Claude Code
 installs it as a dependency. The default `npx plugins add` and `npx skills add`
-commands install all four groups. For selective npx installs, include
+commands install all five groups. `asta-evolve` also requires `asta-flows`. For selective npx installs, include
 `asta-tools` alongside the layer you select.
 
 OpenCode 2.4.4 and newer load the skills natively. Restart OpenCode after

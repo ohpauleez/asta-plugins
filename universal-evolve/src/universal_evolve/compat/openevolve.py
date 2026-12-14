@@ -18,7 +18,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from .. import __version__, evaluation, responses
+from .. import __version__, evaluation, objectives, responses
 from .. import config as configuration
 from ..errors import EvolveError
 from ..formats import (
@@ -100,6 +100,7 @@ FIELDS = {
     },
 }
 # fmt: on
+IMPORTED_OPERATORS = {"diff", "rewrite", "crossover", "fix", "explore"}
 LLM_CHOICES = ("headless", "claude_code", "copilot_cli", "codex_app_server", "openai")
 CAPABILITIES = {
     "stages_repeats_retries_split_profiles": "preserved inside the exported evaluator",
@@ -109,7 +110,7 @@ CAPABILITIES = {
     "verify_final": "never exported; import, then verify",
     "seeds": "database.island_initial_programs",
     "injections_and_notes": "not exported",
-    "multi_objective": "not supported until Phase 3",
+    "multi_objective": "engine combination preserved; optional objective MAP-Elites features; front, front inspirations and Pareto selection not preserved; front recomputed on import",
     "instances": "task_instance_<id> metrics when there are at most 16",
     "fingerprints_and_products": "not exported",
     "budget": "max_iterations = proposals; no evaluation budget",
@@ -123,6 +124,12 @@ FIDELITY = [
     "The held-out evaluator is never exported: import the run, then finalize it.",
     "Edits outside the editable regions are restored (or rejected) by the evaluator, as for proposals.",
     "The embedding novelty check is off, so every generated child is evaluated and traced.",
+]
+FIDELITY_OBJECTIVES = [
+    "The Pareto front, front inspirations and Pareto selection are not preserved: OpenEvolve "
+    "selects by combined_score (and MAP-Elites cells with --mo-features); import recomputes the front.",
+    "Failed candidates carry task_<objective> at each objective's worst bound, so MAP-Elites "
+    "features exist on every program; import ignores these placeholders.",
 ]
 
 
@@ -154,6 +161,12 @@ def worst_case_seconds(spec: dict) -> int:
     return math.ceil(per_launch * launches) + 120
 
 
+def engine_timeout_seconds(spec: dict) -> int:
+    """The outer engine's per-evaluation timeout. The exported evaluator stops
+    eval-once at ``worst_case_seconds`` and records its usage within this margin."""
+    return worst_case_seconds(spec) + 60
+
+
 def evaluation_seconds(spec: dict) -> float:
     seconds = duration(spec["timeout"])
     if "score" in spec:
@@ -178,15 +191,27 @@ def _wrap(content: bytes, markers) -> bytes:
 
 
 def _system_message(config: dict, description: str) -> str:
-    direction = config["task"]["objective"]
+    """The task message for an exporting engine; OpenEvolve and Shinka both show
+    the combined score as combined_score and task metrics with a task_ prefix."""
+    if config.get("objectives"):
+        objective = (
+            objectives.describe(config)
+            + "\n\nThe search engine reports the combined score as combined_score, "
+            "where higher is always better, and each objective's raw value as "
+            "task_<name>; other task_* metrics are the task's own."
+        )
+    else:
+        objective = (
+            f"The task's score is to be {objectives.direction(config)}d. The search "
+            "engine reports it as combined_score, where higher is always better; "
+            "task_* metrics are the task's own."
+        )
     return (
         "You are improving a candidate solution for the task below. An evaluator you "
         "cannot see scores every candidate.\n\n"
         f"# Task\n\n{description.strip()}\n\n"
-        f"# Objective\n\nThe task's score is to be {direction}d. OpenEvolve shows it "
-        "as combined_score, where higher is always better; task_* metrics are the "
-        "task's own. Keep the interfaces and every line outside the EVOLVE-BLOCK "
-        "regions unchanged."
+        f"# Objective\n\n{objective} Keep the interfaces and every line outside "
+        "the EVOLVE-BLOCK regions unchanged."
     )
 
 
@@ -232,6 +257,9 @@ def export(
     profile=None,
     overrides=(),
     rng_seed=0,
+    mo_features=False,
+    headless_binary="headless",
+    no_cost_limit=False,
 ):
     """Write an OpenEvolve run directory for ``task``. Exit 3 for unsupported tasks."""
     task_file = task / "evolve.toml" if task.is_dir() else task
@@ -248,14 +276,20 @@ def export(
         )
         root, config = configuration.load(task, overrides)
     candidate = config["candidate"]
-    if config.get("objectives"):
-        raise EvolveError("multiobjective_export_is_phase_3", UNSUPPORTED)
     if candidate["kind"] == "files":
         raise EvolveError("openevolve_export_rejects_kind_files", UNSUPPORTED)
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise EvolveError("export_directory_not_empty", 2)
     if config["proposer"]["kind"] not in {"in-session", "headless"}:
         raise EvolveError("openevolve_export_needs_a_headless_or_default_proposer", 2)
+    # As for run and the Shinka export: the bridge spends through Headless, so an
+    # unbounded export is an explicit choice.
+    if llm == "headless" and not config["budget"]["cost_usd"] > 0 and not no_cost_limit:
+        raise EvolveError(
+            "cost_limit_required: set budget.cost_usd (--set budget.cost_usd=N) "
+            "or pass --no-cost-limit",
+            7,
+        )
     evaluation.preflight(config)
     identity_now = evaluation.evaluation_identity(config, root)
     proposer = {
@@ -320,7 +354,7 @@ def export(
             "random_seed": rng_seed,
         },
         "evaluator": {
-            "timeout": worst_case_seconds(spec),
+            "timeout": engine_timeout_seconds(spec),
             "parallel_evaluations": spec["workers"],
             "cascade_evaluation": False,
             "max_retries": 0,
@@ -337,6 +371,12 @@ def export(
     }
     if len(seeds) == 1:
         generated["database"].pop("island_initial_programs")
+    if mo_features:
+        if not config.get("objectives"):
+            raise EvolveError("mo_features_requires_objectives", 3)
+        generated["database"].update(
+            feature_dimensions=["task_" + o["name"] for o in config["objectives"]]
+        )
     unknown = check_keys(generated)
     if unknown:
         raise EvolveError(f"unknown_openevolve_keys: {', '.join(unknown)}", UNSUPPORTED)
@@ -349,8 +389,12 @@ def export(
         "evaluation_identity": identity_now,
         "visible_metrics": config["context"]["visible_metrics"],
         "max_instance_metrics": 16,
-        "timeout_seconds": worst_case_seconds(spec) + 60,
+        "timeout_seconds": worst_case_seconds(spec),
         "wrapped_markers": markers,
+        "objectives": [
+            {key: o[key] for key in ("name", "direction", "lower", "upper")}
+            for o in config.get("objectives", [])
+        ],
     }
     template = (Path(__file__).with_name("openevolve_evaluator.py")).read_text()
     files["evaluator.py"] = template.replace(
@@ -359,7 +403,14 @@ def export(
     # JSON is YAML: OpenEvolve's yaml.safe_load reads it as is.
     files["config.yaml"] = (json.dumps(generated, indent=2) + "\n").encode()
     engine = " ".join(shlex.quote(part) for part in engine_command())
-    files["run.sh"] = _run_script(engine, suffix, proposals, llm).encode()
+    binary = (
+        str(Path(headless_binary).resolve())
+        if Path(headless_binary).is_file()
+        else headless_binary
+    )
+    files["run.sh"] = _run_script(
+        engine, suffix, proposals, llm, headless_binary=binary
+    ).encode()
     for name, content in files.items():
         atomic_write(out / name, content)
     (out / "run.sh").chmod(0o755)
@@ -375,7 +426,8 @@ def export(
         "spec_sha256": hashlib.sha256(task_file.read_bytes()).hexdigest(),
         "overrides": list(overrides),
         "evaluation_identity": identity_now,
-        "objective": config["task"]["objective"],
+        "objective": objectives.direction(config),
+        "objectives": config.get("objectives", []),
         "candidate_path": path,
         "suffix": suffix,
         "wrapped_markers": markers,
@@ -406,18 +458,33 @@ def export(
             )
         },
         "budget": {
-            key: config["budget"][key]
-            for key in (
-                "proposals",
-                "cost_usd",
-                "cost_bases",
-                "unknown_cost",
-                "attempts_per_packet",
-            )
+            **{
+                key: config["budget"][key]
+                for key in (
+                    "proposals",
+                    "cost_usd",
+                    "cost_bases",
+                    "unknown_cost",
+                    "attempts_per_packet",
+                )
+            },
+            # Read by the bridge with the rest of the budget: no stop by choice.
+            "no_cost_limit": bool(no_cost_limit),
         },
+        "no_cost_limit": bool(no_cost_limit),
         "capabilities": CAPABILITIES,
         "fidelity": FIDELITY
-        + (["Whole-file candidates are wrapped in markers."] if markers else []),
+        + (FIDELITY_OBJECTIVES if config.get("objectives") else [])
+        + (["Whole-file candidates are wrapped in markers."] if markers else [])
+        + (
+            ["Exported with --no-cost-limit: the bridge has no observed-cost stop."]
+            if no_cost_limit and not config["budget"]["cost_usd"] > 0
+            else []
+        ),
+        "timeouts": {
+            "eval_once_seconds": worst_case_seconds(spec),
+            "engine_evaluation_seconds": engine_timeout_seconds(spec),
+        },
         "files": {
             name: hashlib.sha256(content).hexdigest()
             for name, content in sorted(files.items())
@@ -434,13 +501,15 @@ def export(
     }
 
 
-def _run_script(engine: str, suffix: str, iterations: int, llm: str) -> str:
+def _run_script(
+    engine: str, suffix: str, iterations: int, llm: str, *, headless_binary="headless"
+) -> str:
     bridge = ""
     if llm == "headless":
         bridge = f"""# The bridge answers OpenEvolve's manual-mode queue through Headless. Its
 # preflight runs first, so a bad configuration never leaves OpenEvolve waiting.
-{engine} bridge openevolve "$out" --export "$here" --check
-{engine} bridge openevolve "$out" --export "$here" --pid $$ --idle 30m &
+{engine} bridge openevolve "$out" --export "$here" --headless {shlex.quote(headless_binary)} --check
+{engine} bridge openevolve "$out" --export "$here" --headless {shlex.quote(headless_binary)} --pid $$ --idle 30m &
 bridge=$!
 trap 'kill "$bridge" 2>/dev/null || true' EXIT
 """
@@ -682,6 +751,8 @@ def import_run(
     }
     for name in config["context"]["files"]:
         frozen[name] = read_regular(task, name, 16 * 1024**2)
+    # Before the run exists: a refusal must not leave a half-imported record.
+    check_import(config, manifest, export_dir, programs, seeds)
     work = configuration.work_root(
         work_root
         or Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
@@ -712,6 +783,7 @@ def import_run(
             usage_rows,
             _jsonl(output / "bridge-events.jsonl"),
             reasons,
+            count_corrupt_usage_lines=True,
         )
         with publication(store):
             sync(store)
@@ -721,173 +793,124 @@ def import_run(
         store.close()
 
 
-def _evaluated(export_dir: Path, files: dict) -> dict | None:
-    stored = export_dir / "evaluations" / f"{identity(files)}.json"
-    return loads(stored.read_bytes()) if stored.exists() else None
+STORED_EVALUATION_BYTES = 16 * 1024**2
 
 
-def _populate(
-    store,
-    config,
-    manifest,
-    export_dir,
-    programs,
-    iterations,
-    seeds,
-    usage_rows,
-    events,
-    reasons,
-):
-    from ..engine import _candidate
-    from ..recovery import publication
+def _evaluated(export_dir: Path, files: dict, unreadable=None) -> dict | None:
+    """The engine's stored evaluation of ``files``, or None. A stored file that is
+    a link, not regular, oversized or not a JSON object is never read; it is
+    listed in ``unreadable``."""
+    name = f"evaluations/{identity(files)}.json"
+    if not os.path.lexists(export_dir / name):
+        return None
+    try:
+        stored = loads(read_regular(export_dir, name, STORED_EVALUATION_BYTES))
+        if not isinstance(stored, dict):
+            raise EvolveError("not_an_object")
+        return stored
+    except EvolveError:
+        if unreadable is not None and name not in unreadable:
+            unreadable.append(name)
+        return None
 
-    direction = config["task"]["objective"]
-    markers = manifest.get("wrapped_markers")
-    path = manifest["candidate_path"]
-    id_map, unresolved, mismatches = {}, [], []
-    seen, behaviours = {}, {}
-    with store.tx(
-        "import_started", {"engine": ENGINE, "commit": manifest["engine_commit"]}
-    ) as state:
-        run = state["run"]
-        run.update(
-            stop_reason="imported",
-            record_level="finalizable" if "final" in config else "inspectable",
-            history_complete=not reasons,
-            history_incomplete_reasons=list(reasons),
-            profiles={
-                **run["profiles"],
-                "proposer": manifest["proposer"].get("profile") or "cooperative",
-            },
-            limitations=run["limitations"]
-            + [
-                "Imported from OpenEvolve: OpenEvolve chose the parents; scores come from the engine's evaluator inside its export.",
-                "Imported runs are not resumable.",
-            ],
-            **{
-                "import": {
-                    "engine": ENGINE,
-                    "engine_version": manifest["engine_version"],
-                    "engine_commit": manifest["engine_commit"],
-                    "export": str(export_dir),
-                    "llm": manifest["llm"],
-                }
-            },
-        )
 
-    def files_of(program):
-        code = program["code"].encode()
-        files = {path: _unwrap(code, markers)}
+MISSING_USAGE = {
+    "schema": "universal-evolve/usage/1",
+    "usage_status": "missing",
+    "cost": None,
+    "cost_basis": None,
+}
+USAGE_DEFAULTS = dict.fromkeys(
+    (
+        "input_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "output_tokens",
+        "reasoning_tokens",
+        "cost",
+        "cost_basis",
+        "provider",
+        "model",
+        "billing_attempts",
+        "raw",
+    )
+)
+
+
+def _usage_record(record) -> tuple[dict, bool]:
+    """A usage record the store accepts, or a missing one in its place (True)."""
+    from ..schemas import validate
+
+    try:
+        if not isinstance(record, dict):
+            raise EvolveError("not_an_object")
+        validate("usage", {**USAGE_DEFAULTS, **record})
+        return record, False
+    except EvolveError:
+        return {**MISSING_USAGE, "raw": {"reason": "malformed_usage_record"}}, True
+
+
+def evaluation_journal(path: Path, *, corrupt=True) -> list[dict]:
+    """The exported evaluator's usage journal (``evaluation-usage.jsonl``), one row
+    per non-empty line. Usage is never dropped and never free: a line that is not
+    a row of valid usage records counts as missing usage, and a line that is not
+    JSON at all does too when ``corrupt`` is set."""
+    rows = []
+    if not path.exists():
+        return rows
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
         try:
-            files, restored = responses.apply(seeds[0], dict(files), config)
-        except EvolveError:
-            restored = None  # rejected as out of region by the evaluator too
-        return files, restored
-
-    def add(program, *, origin, parents, packet=None):
-        files, restored = files_of(program)
-        metrics = program["metrics"]
-        outcome, reason = _outcome(metrics)
-        stored = _evaluated(export_dir, files)
-        fitness = float(metrics["combined_score"]) if outcome == "ranked" else None
-        if stored is not None:
-            if stored.get("outcome") != outcome or (
-                fitness is not None
-                and stored.get("fitness") is not None
-                and not math.isclose(
-                    stored["fitness"], fitness, rel_tol=1e-9, abs_tol=1e-12
-                )
-            ):
-                mismatches.append(program["id"])
-        with publication(store):
-            with store.tx("sequence_allocated") as state:
-                cid = next_id(state, "c")
-            publish_files(
-                store.path / "candidates" / cid,
-                {"files/" + p: b for p, b in files.items()},
-            )
-            row = _candidate(
-                store,
-                cid,
-                files,
-                packet=packet,
-                origin=origin,
-                island=program.get("island") or 0,
-                parents=parents,
-                operator={"diff": "diff", "full_rewrite": "rewrite"}.get(
-                    program.get("mode"), "seed" if origin == "seed" else "diff"
-                ),
-                restored=bool(restored),
-            )
-            visible = {
-                k[5:]: v
-                for k, v in metrics.items()
-                if k.startswith("task_") and not k.startswith("task_instance_")
-            }
-            row.update(
-                outcome=outcome,
-                outcome_reason=reason,
-                valid=outcome == "ranked",
-                fitness=fitness,
-                score=None
-                if fitness is None
-                else (fitness if direction == "maximize" else -fitness),
-                metrics=(stored or {}).get("metrics", visible)
-                if outcome == "ranked"
-                else {},
-                feedback=(
-                    (program.get("artifacts") or {}).get("feedback")
-                    or (stored or {}).get("feedback")
-                    or ""
-                )[:16384],
-                instances=(stored or {}).get("instances"),
-                gates=(stored or {}).get("gates", {}),
-                proposer={
-                    **row["proposer"],
-                    "kind": "openevolve",
-                    "model": program.get("model"),
-                },
-                eval_launches=(stored or {}).get("eval_launches", 0),
-                eval_seconds=(stored or {}).get("eval_seconds", 0),
-                **{
-                    "import": {
-                        "engine": ENGINE,
-                        "id": program["id"],
-                        "iteration": program.get("iteration"),
-                        "evaluation_stored": stored is not None,
+            row = json.loads(line)
+        except ValueError:
+            if corrupt:
+                rows.append(
+                    {
+                        "candidate_identity": None,
+                        "launches": None,
+                        "usage": [{**MISSING_USAGE, "raw": {"reason": "corrupt_line"}}],
+                        "malformed": True,
                     }
-                },
-            )
-            original = seen.get(row["identity"])
-            if original:
-                row.update(
-                    outcome="duplicate",
-                    duplicate_of=original,
-                    fitness=None,
-                    score=None,
-                    valid=None,
                 )
-            else:
-                seen[row["identity"]] = cid
-                # Different code, same behaviour: the evaluator's fingerprint says so.
-                fingerprint = (stored or {}).get("fingerprint")
-                if fingerprint and row["fitness"] is not None:
-                    row["fingerprint"] = fingerprint
-                    row["functional_duplicate_of"] = behaviours.setdefault(
-                        fingerprint, cid
-                    )
-                    if row["functional_duplicate_of"] == cid:
-                        row["functional_duplicate_of"] = None
-            with store.tx(
-                "candidate_imported", {"candidate": cid, "source": program["id"]}
-            ) as state:
-                state["candidates"][cid] = row
-        id_map[program["id"]] = cid
-        return cid, row
+            continue
+        if not isinstance(row, dict) or not isinstance(row.get("usage"), list):
+            records, malformed = [_usage_record(None)[0]], True
+        else:
+            checked = [_usage_record(record) for record in row["usage"]]
+            records = [record for record, _ in checked]
+            malformed = any(bad for _, bad in checked)
+        name = row.get("candidate_identity") if isinstance(row, dict) else None
+        launches = row.get("launches") if isinstance(row, dict) else None
+        rows.append(
+            {
+                "candidate_identity": name if isinstance(name, str) else None,
+                "launches": launches
+                if type(launches) is int and launches >= 0
+                else None,
+                "usage": records,
+                "malformed": malformed,
+            }
+        )
+    return rows
 
-    # Seeds: the roots of the trace (or checkpoint), matched to the exported seeds.
-    # A seed OpenEvolve never chose as a parent is not traced; it comes from the
-    # export, with the engine's stored evaluation.
+
+def _files(program, seeds, config, manifest):
+    """A program's candidate files, restored as the exported evaluator restores them."""
+    code = program["code"].encode()
+    files = {manifest["candidate_path"]: _unwrap(code, manifest.get("wrapped_markers"))}
+    try:
+        files, restored = responses.apply(seeds[0], dict(files), config)
+    except EvolveError:
+        restored = None  # rejected as out of region by the evaluator too
+    return files, restored
+
+
+def _roots(export_dir, manifest, programs, seeds, files_of):
+    """Seeds: the roots of the trace (or checkpoint), matched to the exported seeds.
+    A seed OpenEvolve never chose as a parent is not traced; it comes from the
+    export, with the engine's stored evaluation."""
+    path = manifest["candidate_path"]
     seed_ids = {identity(seed): index for index, seed in enumerate(seeds)}
     roots = sorted(
         (p for p in programs.values() if not p.get("parent_id")),
@@ -916,14 +939,223 @@ def _populate(
                 "island": index,
             },
         )
-    for program in roots:
+    return roots
+
+
+def _raw_objectives(config, metrics, stored):
+    """A ranked program's raw objectives, from the stored evaluation or its
+    task_<name> metrics; None when any is missing or not finite. Only ranked
+    programs are read: the placeholders on failures never are."""
+    raw = (stored or {}).get("objectives") or {
+        o["name"]: metrics.get("task_" + o["name"]) for o in config["objectives"]
+    }
+    if any(
+        type(raw.get(o["name"])) not in (int, float)
+        or not math.isfinite(raw[o["name"]])
+        for o in config["objectives"]
+    ):
+        return None
+    return raw
+
+
+def check_import(config, manifest, export_dir, programs, seeds):
+    """Refuse, before anything is committed, an import of a multi-objective task
+    whose ranked programs lack their objectives (exit 3)."""
+    if not config.get("objectives"):
+        return
+
+    def files_of(program):
+        return _files(program, seeds, config, manifest)
+
+    children = [p for p in programs.values() if p.get("parent_id")]
+    for program in [
+        *_roots(export_dir, manifest, programs, seeds, files_of),
+        *children,
+    ]:
+        if _outcome(program["metrics"])[0] != "ranked":
+            continue
+        stored = _evaluated(export_dir, files_of(program)[0])
+        if _raw_objectives(config, program["metrics"], stored) is None:
+            raise EvolveError(f"import_missing_objectives: {program['id']}", 3)
+
+
+def _populate(
+    store,
+    config,
+    manifest,
+    export_dir,
+    programs,
+    iterations,
+    seeds,
+    usage_rows,
+    events,
+    reasons,
+    *,
+    engine_name=ENGINE,
+    count_corrupt_usage_lines=False,
+):
+    """``count_corrupt_usage_lines``: evaluator-usage lines that are not JSON count
+    as missing usage here (the OpenEvolve import); otherwise the caller counts them."""
+    from ..engine import _candidate
+    from ..recovery import publication
+
+    check_import(config, manifest, export_dir, programs, seeds)
+    direction = objectives.direction(config)
+    id_map, unresolved, mismatches, unreadable = {}, [], [], []
+    seen, behaviours = {}, {}
+    with store.tx(
+        "import_started", {"engine": engine_name, "commit": manifest["engine_commit"]}
+    ) as state:
+        run = state["run"]
+        run.update(
+            stop_reason="imported",
+            record_level="finalizable" if "final" in config else "inspectable",
+            history_complete=not reasons,
+            history_incomplete_reasons=list(reasons),
+            profiles={
+                **run["profiles"],
+                "proposer": manifest["proposer"].get("profile") or "cooperative",
+            },
+            limitations=run["limitations"]
+            + [
+                "Imported from OpenEvolve: OpenEvolve chose the parents; scores come from the engine's evaluator inside its export.",
+                "Imported runs are not resumable.",
+            ],
+            **{
+                "import": {
+                    "engine": engine_name,
+                    "engine_version": manifest["engine_version"],
+                    "engine_commit": manifest["engine_commit"],
+                    "export": str(export_dir),
+                    "llm": manifest["llm"],
+                }
+            },
+        )
+
+    def files_of(program):
+        return _files(program, seeds, config, manifest)
+
+    def add(program, *, origin, parents, packet=None):
+        files, restored = files_of(program)
+        metrics = program["metrics"]
+        outcome, reason = _outcome(metrics)
+        stored = _evaluated(export_dir, files, unreadable)
+        fitness = float(metrics["combined_score"]) if outcome == "ranked" else None
+        if stored is not None:
+            if stored.get("outcome") != outcome or (
+                fitness is not None
+                and stored.get("fitness") is not None
+                and not math.isclose(
+                    stored["fitness"], fitness, rel_tol=1e-9, abs_tol=1e-12
+                )
+            ):
+                mismatches.append(program["id"])
+        with publication(store):
+            with store.tx("sequence_allocated") as state:
+                cid = next_id(state, "c")
+            publish_files(
+                store.path / "candidates" / cid,
+                {"files/" + p: b for p, b in files.items()},
+            )
+            row = _candidate(
+                store,
+                cid,
+                files,
+                packet=packet,
+                origin=origin,
+                island=program.get("island") or 0,
+                parents=parents,
+                operator="seed"
+                if origin == "seed"
+                else program["operator"]
+                if program.get("operator") in IMPORTED_OPERATORS
+                else {"diff": "diff", "full_rewrite": "rewrite"}.get(
+                    program.get("mode"), "diff"
+                ),
+                restored=bool(restored),
+            )
+            visible = {
+                k[5:]: v
+                for k, v in metrics.items()
+                if k.startswith("task_") and not k.startswith("task_instance_")
+            }
+            row.update(
+                outcome=outcome,
+                outcome_reason=reason,
+                valid=outcome == "ranked",
+                fitness=fitness,
+                score=None
+                if fitness is None
+                else (fitness if direction == "maximize" else -fitness),
+                metrics=(stored or {}).get("metrics", visible)
+                if outcome == "ranked"
+                else {},
+                feedback=(
+                    (program.get("artifacts") or {}).get("feedback")
+                    or (stored or {}).get("feedback")
+                    or ""
+                )[:16384],
+                instances=(stored or {}).get("instances"),
+                gates=(stored or {}).get("gates", {}),
+                proposer={
+                    **row["proposer"],
+                    "kind": engine_name,
+                    "model": program.get("model"),
+                },
+                eval_launches=(stored or {}).get("eval_launches", 0),
+                eval_seconds=(stored or {}).get("eval_seconds", 0),
+                **{
+                    "import": {
+                        "engine": engine_name,
+                        "id": program["id"],
+                        "iteration": program.get("iteration"),
+                        "evaluation_stored": stored is not None,
+                    }
+                },
+            )
+            if config.get("objectives") and fitness is not None:
+                raw = _raw_objectives(config, metrics, stored)
+                if raw is None:  # check_import refused this before any commit
+                    raise EvolveError(f"import_missing_objectives: {program['id']}", 3)
+                combined = objectives.combine(config, raw)
+                if not math.isclose(combined["score"], fitness, abs_tol=1e-12):
+                    mismatches.append(program["id"])
+                row.update(**combined, fitness=combined["score"])
+            original = seen.get(row["identity"])
+            if original:
+                row.update(
+                    outcome="duplicate",
+                    duplicate_of=original,
+                    fitness=None,
+                    score=None,
+                    valid=None,
+                )
+            else:
+                seen[row["identity"]] = cid
+                # Different code, same behaviour: the evaluator's fingerprint says so.
+                fingerprint = (stored or {}).get("fingerprint")
+                if fingerprint and row["fitness"] is not None:
+                    row["fingerprint"] = fingerprint
+                    row["functional_duplicate_of"] = behaviours.setdefault(
+                        fingerprint, cid
+                    )
+                    if row["functional_duplicate_of"] == cid:
+                        row["functional_duplicate_of"] = None
+            with store.tx(
+                "candidate_imported", {"candidate": cid, "source": program["id"]}
+            ) as state:
+                state["candidates"][cid] = row
+        id_map[program["id"]] = cid
+        return cid, row
+
+    for program in _roots(export_dir, manifest, programs, seeds, files_of):
         add(program, origin="seed", parents=())
     for iteration in iterations:
         with store.tx("sequence_allocated") as state:
             pid = next_id(state, "p")
         packet = {
             "id": pid,
-            "operator": "openevolve:" + (iteration["mode"] or "unknown"),
+            "operator": engine_name + ":" + (iteration["mode"] or "unknown"),
             "state": "terminal",
             "island": (programs.get(iteration["child"]) or {}).get("island") or 0,
             "parents": [id_map[iteration["parent"]]]
@@ -933,9 +1165,10 @@ def _populate(
             "created": timestamp(),
             "attempts": 0,
             "improved_best": False,
-            "import": {"engine": ENGINE, "iteration": iteration["iteration"]},
+            "import": {"engine": engine_name, "iteration": iteration["iteration"]},
             "prompt_key": prompt_key(
-                iteration["prompt"].get("system"), iteration["prompt"].get("user")
+                iteration.get("prompt", {}).get("system"),
+                iteration.get("prompt", {}).get("user"),
             ),
         }
         if iteration["parent"] and iteration["parent"] not in id_map:
@@ -970,18 +1203,38 @@ def _populate(
     for packet in sorted(documents(store.read()["packets"]), key=lambda p: p["id"]):
         queues.setdefault(packet.get("prompt_key"), []).append(packet["id"])
     tasks = {}
+    # A bridge line that is not an object is still an attempt: missing usage.
+    usage_rows = [row if isinstance(row, dict) else {} for row in usage_rows]
+    events = [row for row in events if isinstance(row, dict)]
     for row in sorted(
         [*usage_rows, *events],
-        key=lambda r: (r.get("task_created") or "", r.get("at") or ""),
+        key=lambda r: (str(r.get("task_created") or ""), str(r.get("at") or "")),
     ):
-        if row.get("task") and row["task"] not in tasks and row.get("prompt_key"):
+        if (
+            isinstance(row.get("task"), str)
+            and row["task"] not in tasks
+            and isinstance(row.get("prompt_key"), str)
+        ):
             queue = queues.get(row["prompt_key"]) or []
             tasks[row["task"]] = queue.pop(0) if queue else None
     unjoined = sum(packet is None for packet in tasks.values())
     with store.tx("usage_imported", {"rows": len(usage_rows)}) as state:
+        evaluation_usage = evaluation_journal(
+            export_dir / "evaluation-usage.jsonl", corrupt=count_corrupt_usage_lines
+        )
+        for row in evaluation_usage:
+            usage(state, row["usage"], {"engine_evaluation": row["candidate_identity"]})
+        # Unknown when any row's count is unknown, never a partial sum.
+        state["run"]["import_evaluator_launches"] = (
+            sum(row["launches"] for row in evaluation_usage)
+            if evaluation_usage
+            and all(row["launches"] is not None for row in evaluation_usage)
+            else None
+        )
         for row in usage_rows:
-            source = {"bridge_task": row.get("task")}
-            pid = tasks.get(row.get("task"))
+            task = row.get("task") if isinstance(row.get("task"), str) else None
+            source = {"bridge_task": task}
+            pid = tasks.get(task)
             if pid:
                 source["packet"] = pid
                 packet = state["packets"][pid]
@@ -989,16 +1242,25 @@ def _populate(
                     packet.get("attempts", 0) + 1,
                     config["budget"]["attempts_per_packet"],
                 )
-            usage(state, [row["usage"]], source)
+            usage(state, [_usage_record(row.get("usage"))[0]], source)
+        if engine_name == "openevolve":
+            state["run"]["funnel_import"] = {
+                "physical_proposer_attempts": sum(
+                    row.get("outcome") != "cost_limit" for row in usage_rows
+                )
+                if (export_dir / "openevolve_output/bridge-usage.jsonl").exists()
+                else None
+            }
         from ..selection import ranked
 
         best = ranked(documents(state["candidates"]))
         state["run"]["best"] = best[0]["id"] if best else None
         if best:
             state["candidates"][best[0]["id"]]["improved_best"] = True
+        objectives.update_front(state)
     return {
         "schema": "universal-evolve/import-manifest/1",
-        "engine": ENGINE,
+        "engine": engine_name,
         "engine_version": manifest["engine_version"],
         "engine_commit": manifest["engine_commit"],
         "id_map": id_map,
@@ -1006,6 +1268,10 @@ def _populate(
         "history_complete": not reasons,
         "history_incomplete_reasons": reasons,
         "evaluation_mismatches": mismatches,
+        "unreadable_evaluations": unreadable,
+        "malformed_evaluation_usage_rows": sum(
+            row["malformed"] for row in evaluation_usage
+        ),
         "bridge_requests": len(tasks),
         "bridge_requests_unjoined": unjoined,
         "iterations": len(iterations),

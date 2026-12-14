@@ -16,6 +16,7 @@ import secrets
 import shutil
 from collections import Counter
 
+from . import objectives
 from .errors import EvolveError
 from .formats import (
     atomic_write,
@@ -46,7 +47,9 @@ def run_record(state: dict, seq: int):
     candidates = list(state["candidates"].values())
     packets = list(state["packets"].values())
     launches = list(state["launches"].values())
-    external_proposals = any(p["operator"] != "inject" for p in packets)
+    external_proposals = any(
+        p["operator"] != "inject" and not p.get("managed") for p in packets
+    )
     funnel = dict(Counter(c["outcome"] for c in candidates if c["outcome"]))
     funnel.update(
         {
@@ -64,7 +67,8 @@ def run_record(state: dict, seq: int):
             "improved_best": sum(c.get("improved_best", False) for c in candidates),
             "proposer_attempts": None
             if external_proposals
-            else sum(p.get("attempts", 0) for p in packets),
+            else sum(p.get("attempts", 0) for p in packets)
+            + sum(a.get("kind") == "auxiliary" for a in state["attempts"].values()),
             "by_stage": dict(
                 Counter(
                     launch["stage"]
@@ -92,8 +96,46 @@ def run_record(state: dict, seq: int):
         "duplicate",
     ):
         funnel[outcome] = sum(p.get("outcome") == outcome for p in packets)
+    if run.get("funnel_import"):
+        funnel["proposer_attempts"] = run["funnel_import"].get(
+            "physical_proposer_attempts"
+        )
+    if run.get("import"):
+        funnel["evaluator_launches"] = run.get("import_evaluator_launches")
     usage = list(state["usage"].values())
     budget = run["config"]["budget"]
+    warnings = []
+    uncounted = Counter(
+        u["cost_basis"]
+        for u in usage
+        if u.get("cost") is not None
+        and u.get("cost_basis")
+        and u["cost_basis"] not in budget["cost_bases"]
+    )
+    if budget["cost_usd"] and uncounted:
+        warnings.append(
+            f"{sum(uncounted.values())} usage records report cost with bases not counted "
+            f"toward budget.cost_usd ({', '.join(sorted(uncounted))}); "
+            "add them to budget.cost_bases or the threshold cannot stop on them."
+        )
+    unplaced = sum(bool(c.get("archive_unplaced")) for c in candidates)
+    if unplaced:
+        metrics = [
+            d["metric"] for d in run["config"]["search"]["archive"]["descriptors"]
+        ]
+        warnings.append(
+            f"{unplaced} ranked candidates lack finite values for the search.archive "
+            f"descriptors ({', '.join(metrics)}); they are placed by fitness, outside "
+            "the MAP-Elites cells. Check that the evaluator reports these metrics."
+        )
+    proposer_profiles = sorted(
+        {
+            p.get("proposer", {}).get("profile", "cooperative")
+            for p in packets
+            if p["operator"] != "inject"
+        }
+        or {run["profiles"]["proposer"]}
+    )
     return {
         "schema": "universal-evolve/run/1",
         "id": run["id"],
@@ -102,19 +144,51 @@ def run_record(state: dict, seq: int):
         "stop_reason": run.get("stop_reason"),
         "evaluation_identity": run["evaluation_identity"],
         "best": run.get("best"),
+        **(
+            {
+                "front": run.get("front", []),
+                "hypervolume": objectives.hypervolume(
+                    [
+                        objectives.vector(state["candidates"][cid])
+                        for cid in run.get("front", [])
+                    ]
+                ),
+            }
+            if run["config"].get("objectives")
+            else {}
+        ),
         "integrity": run["integrity"],
         "profiles": run["profiles"],
-        "limitations": run["limitations"],
+        "proposer_profiles_used": proposer_profiles,
+        "proposer_preflight": run.get("proposer_preflight"),
+        "proposer_configurations": len(run.get("proposer_preflights", [])),
+        "trust_local": run.get("trust_local", False),
+        "warnings": warnings,
+        "limitations": [
+            *run["limitations"],
+            *(
+                [
+                    "Cooperative proposers have no confidentiality or host isolation; their read restrictions are instructions only."
+                ]
+                if "cooperative" in proposer_profiles
+                else []
+            ),
+        ],
         "record_level": run.get("record_level", "resumable"),
         "history_complete": run["history_complete"]
         if "history_complete" in run
-        else not external_proposals,
+        else not external_proposals
+        and all(a.get("content_present") for a in state["attempts"].values()),
         "history_incomplete_reasons": run["history_incomplete_reasons"]
         if "history_incomplete_reasons" in run
         else [
-            "Phase-0 in-session physical proposer attempts/raw responses are not captured."
+            "In-session physical proposer attempts are unknown; supply --usage for observed effort."
         ]
         if external_proposals
+        else [
+            "Some physical attempt outputs were interrupted or are not yet published."
+        ]
+        if any(not a.get("content_present") for a in state["attempts"].values())
         else [],
         "import": run.get("import"),
         "final_exposed": run.get("final_exposed", []),
@@ -132,6 +206,12 @@ def run_record(state: dict, seq: int):
         "usage": {
             "records": len(usage),
             "by_status": dict(Counter(u["usage_status"] for u in usage)),
+            "unknown_cost_records": sum(
+                u["usage_status"] == "missing"
+                or u["usage_status"] != "not_applicable"
+                and u.get("cost") is None
+                for u in usage
+            ),
             "cost_by_basis": {
                 basis: sum(
                     u["cost"]

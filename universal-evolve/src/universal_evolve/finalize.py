@@ -8,7 +8,30 @@ from .projector import sync
 from .store import next_id, values
 
 
-def assess(store, *, seal=False, k=1, candidates=(), products=False):
+def _select(state, *, k, candidates, products, front):
+    if front:
+        return [state["candidates"][cid] for cid in state["run"].get("front", [])]
+    if candidates:
+        selected = [state["candidates"].get(cid) for cid in dict.fromkeys(candidates)]
+        if any(c is None or c["fitness"] is None for c in selected):
+            raise EvolveError("verification_requires_ranked_candidates")
+        return selected
+    if products:
+        return [
+            state["candidates"][cid]
+            for cid in dict.fromkeys(
+                p["best"]["candidate"] for p in values(state["products"])
+            )
+        ]
+    return selection.ranked(values(state["candidates"]))[:k]
+
+
+def assess(store, *, seal=False, k=None, candidates=(), products=False, front=False):
+    if k is not None and k < 1:
+        raise EvolveError("k_must_be_positive", 2)
+    # --k chooses the top k; with another selector it would be silently ignored.
+    if sum((k is not None, bool(candidates), products, front)) > 1:
+        raise EvolveError("conflicting_candidate_selectors", 2)
     state = store.read()
     run, config = state["run"], state["run"]["config"]
     spec = config.get("final")
@@ -23,24 +46,15 @@ def assess(store, *, seal=False, k=1, candidates=(), products=False):
             raise EvolveError("finalize_requires_quiescence", 10)
     elif not spec or spec["kind"] != "verify":
         raise EvolveError("verify_requires_verify_final", 3)
-    if k < 1:
-        raise EvolveError("k_must_be_positive", 2)
-    if sum((bool(candidates), products)) > 1:
-        raise EvolveError("conflicting_candidate_selectors", 2)
-    ranked = selection.ranked(state["candidates"].values())
-    if candidates:
-        selected = [state["candidates"].get(cid) for cid in dict.fromkeys(candidates)]
-        if any(c is None or c["fitness"] is None for c in selected):
-            raise EvolveError("verification_requires_ranked_candidates")
-    elif products:
-        selected = [
-            state["candidates"][cid]
-            for cid in dict.fromkeys(
-                p["best"]["candidate"] for p in state["products"].values()
-            )
-        ]
-    else:
-        selected = ranked[:k]
+    if front and not config.get("objectives"):
+        raise EvolveError("front_requires_objectives")
+    options = {
+        "k": 1 if k is None else k,
+        "candidates": candidates,
+        "products": products,
+        "front": front,
+    }
+    _select(state, **options)
     final_identity = None
     if spec:
         evaluation.preflight(config)
@@ -68,6 +82,9 @@ def assess(store, *, seal=False, k=1, candidates=(), products=False):
                 status="sealed",
                 sealed_at=current["run"].get("sealed_at") or timestamp(),
             )
+        # Chosen at the linearization point: a commit during verify cannot leave
+        # the attempt with a stale front or top k.
+        selected = _select(current, **options)
         fid = next_id(current, "f")
         current["finals"][fid] = {
             "id": fid,

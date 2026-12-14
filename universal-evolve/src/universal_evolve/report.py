@@ -3,7 +3,7 @@ import hashlib
 import io
 import platform
 
-from . import __version__
+from . import __version__, objectives
 from .engine import status
 from .errors import EvolveError
 from .formats import atomic_write, dumps
@@ -143,7 +143,12 @@ def report(store, *, with_plot=False):
     run = state["run"]
     config = run["config"]
     spec = config.get("final")
-    objective = config["task"].get("objective", "maximize")
+    objective = objectives.instance_direction(config)
+    instance_basis = (
+        f"{objective}, the direction of the primary objective `{objectives.primary(config)['name']}`"
+        if config.get("objectives")
+        else objective
+    )
     best = ranked(state["candidates"].values())
     points = best_so_far(store)
     lines = [
@@ -151,11 +156,15 @@ def report(store, *, with_plot=False):
         "",
         f"Run: `{run['id']}`; state: **{run['status']}**.",
         f"Integrity: **{run['integrity']}**; proposer: **{run['profiles']['proposer']}**.",
+        "Proposer profiles in issued packets: "
+        + ", ".join(overview["proposer_profiles_used"])
+        + ".",
         f"Final kind: **{spec['kind'] if spec else 'none'}**.",
         "",
         "## Limits and trust",
         "",
-        *["- " + item for item in run["limitations"]],
+        *["- " + item for item in overview["limitations"]],
+        *["- **Warning:** " + item for item in overview["warnings"]],
         "",
         "Cost is an observed-cost stop threshold, not a hard spending cap.",
         "Unknown usage stays unknown; a subscription estimate is not a charge.",
@@ -191,7 +200,7 @@ def report(store, *, with_plot=False):
         if strongest:
             lines += [
                 "",
-                f"### Instances of {candidate['id']} ({objective})",
+                f"### Instances of {candidate['id']} ({instance_basis})",
                 "",
                 "| Instance | Score | Rank |",
                 "|---|---:|---|",
@@ -238,6 +247,42 @@ def report(store, *, with_plot=False):
         dumps(provenance(state)),
         "```",
     ]
+    if config.get("objectives"):
+        lines += [
+            "",
+            "## Pareto front",
+            "",
+            f"Hypervolume (normalized, reference 0): {overview['hypervolume']}",
+            "",
+            "| Candidate | Combined score | Raw objectives | Clipped |",
+            "|---|---:|---|---|",
+        ]
+        for cid in run.get("front", []):
+            c = state["candidates"][cid]
+            lines.append(
+                f"| {cid} | {c['score']} | `{dumps(c['objectives'])}` | {', '.join(c['clipped'])} |"
+            )
+        projections = [
+            {
+                "x": x["name"],
+                "y": y["name"],
+                "points": [
+                    {
+                        "candidate": cid,
+                        "x": state["candidates"][cid]["normalized"][x["name"]],
+                        "y": state["candidates"][cid]["normalized"][y["name"]],
+                    }
+                    for cid in run.get("front", [])
+                ],
+            }
+            for i, x in enumerate(config["objectives"])
+            for y in config["objectives"][i + 1 :]
+        ]
+        atomic_write(
+            store.path / "front.json",
+            dumps({"hypervolume": overview["hypervolume"], "projections": projections})
+            + "\n",
+        )
     atomic_write(store.path / "report.md", "\n".join(lines) + "\n")
     atomic_write(store.path / "curve.json", dumps(points) + "\n")
     atomic_write(
@@ -254,6 +299,8 @@ def report(store, *, with_plot=False):
         "products.jsonl",
     ]
     result = {"report": str(store.path / "report.md")}
+    if config.get("objectives"):
+        names.append("front.json")
     if with_plot:
         plot(points, store.path / "best-so-far.png")
         names.append("best-so-far.png")

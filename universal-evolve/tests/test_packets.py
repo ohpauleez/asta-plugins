@@ -1,5 +1,6 @@
 """Packet contents and work sharing (plan §4.4, §8.2, §11): the rev-4 spec gaps."""
 
+import copy
 import json
 from pathlib import Path
 
@@ -104,6 +105,115 @@ def test_more_than_three_inspirations(task, tmp_path):
         assert not set(packet["inspirations"]) & set(packet["parents"])
         others = [c for c in packet["inspirations"] if c in islands["1"]]
         assert len(others) == 3
+    finally:
+        store.close()
+
+
+def crossover_run(task, tmp_path):
+    """A run whose packets are all crossovers, with three injected variants ranked."""
+    edit_task(
+        task,
+        lambda c: c.setdefault("search", {}).update(
+            islands=1,
+            inspirations=2,
+            operators={"diff": 0, "rewrite": 0, "crossover": 1, "fix": 0},
+        ),
+    )
+    store = start_run(task, tmp_path)
+    seed = engine.candidate_files(store, "c-000001")["solution.py"]
+    for k in range(1, 4):
+        directory = tmp_path / f"inject-{k}"
+        directory.mkdir()
+        (directory / "solution.py").write_text(variant(seed, k))
+        engine.inject(store, directory)
+    return store
+
+
+def test_packets_show_each_shown_candidates_score_and_feedback(task, tmp_path):
+    store = crossover_run(task, tmp_path)
+    try:
+        state = store.read()
+        packet = engine.ask(store, mode="message")
+        row = store.read()["packets"][packet["id"]]
+        primary, secondary = row["parents"]
+        assert row["operator"] == "crossover" and len(row["inspirations"]) == 2
+        prompt = (Path(packet["workspace"]) / "packet.md").read_text()
+
+        def shown(cid):
+            candidate = state["candidates"][cid]
+            return f"Score: {candidate['score']:.10g} (minimize). Outcome: {candidate['outcome']}."
+
+        # Every shown candidate's score, outcome and feedback, next to its code.
+        assert (
+            f"# Evaluation of the secondary parent {secondary}\n\n{shown(secondary)}"
+            in prompt
+        )
+        for cid in row["inspirations"]:
+            assert f"# Evaluation of inspiration {cid}\n\n{shown(cid)}" in prompt
+            assert "Feedback: " + state["candidates"][cid]["feedback"][:40] in prompt
+        assert f"# Feedback on the parent {primary}\n\n{shown(primary)}" in prompt
+        record = json.loads((Path(packet["workspace"]) / "packet.json").read_text())
+        assert (
+            record["secondary_parent"]["score"]
+            == state["candidates"][secondary]["score"]
+        )
+        assert (
+            record["primary_parent"]["score"] == state["candidates"][primary]["score"]
+        )
+
+        packet = engine.ask(store, mode="files")
+        row = store.read()["packets"][packet["id"]]
+        workspace = Path(packet["workspace"])
+        assert "Read evaluations.md" in (workspace / "packet.md").read_text()
+        evaluations = (workspace / "evaluations.md").read_text()
+        assert (
+            f"# Secondary parent {row['parents'][1]} (secondary/)\n{shown(row['parents'][1])}"
+            in evaluations
+        )
+        for cid in row["inspirations"]:
+            assert (
+                f"# Inspiration {cid} (inspirations/{cid}/)\n{shown(cid)}"
+                in evaluations
+            )
+        assert (
+            (workspace / "feedback.md").read_text().startswith(shown(row["parents"][0]))
+        )
+    finally:
+        store.close()
+
+
+def test_secondary_feedback_goes_before_the_parents_feedback(task, tmp_path):
+    store = crossover_run(task, tmp_path)
+    try:
+        state = copy.deepcopy(store.read())
+        for cid in list(state["candidates"]):
+            state["candidates"][cid]["feedback"] = f"FEEDBACK-{cid} " + "x" * 3000
+        decision = {
+            "operator": "crossover",
+            "island": 0,
+            "parents": ["c-000002", "c-000003"],
+            "inspirations": [],
+        }
+        parents = {
+            role: engine.candidate_files(store, cid)
+            for role, cid in zip(("parent", "secondary"), decision["parents"])
+        }
+        frozen = {"task.md": b"Task."}
+        state["run"]["config"]["task"]["description"] = "task.md"
+
+        def render(limit):
+            state["run"]["config"]["proposer"]["max_prompt_bytes"] = limit
+            packet, files = packets.render(
+                state, "p-1", decision, parents, {}, frozen, mode="message", lease=60
+            )
+            return files["packet.md"].decode()
+
+        full = render(120000)
+        assert "FEEDBACK-c-000003 xxx" in full and "FEEDBACK-c-000002 xxx" in full
+        shorter = render(len(full.encode()) - 100)
+        assert "FEEDBACK-c-000003" not in shorter
+        assert "Feedback: [feedback truncated]" in shorter
+        assert "FEEDBACK-c-000002 " + "x" * 2900 in shorter
     finally:
         store.close()
 

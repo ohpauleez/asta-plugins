@@ -16,9 +16,10 @@ from pathlib import Path
 import pytest
 from conftest import edit_task
 
-from universal_evolve import engine, finalize, templates, validation
+from universal_evolve import engine, finalize, objectives, templates, validation
 from universal_evolve.compat import openevolve as exporter
 from universal_evolve.errors import EvolveError
+from universal_evolve.formats import identity
 from universal_evolve.projector import replay
 from universal_evolve.recovery import open_run
 from universal_evolve.store import check
@@ -42,6 +43,8 @@ NEAR = SQUARE.replace("[x*x for x in values]", "[x*x + 0.25 for x in values]")
 def task(tmp_path):
     path = tmp_path / "task"
     templates.init(path)
+    # A Headless export needs an observed-cost threshold (or --no-cost-limit).
+    edit_task(path, lambda c: c["budget"].update(cost_usd=5))
     return path
 
 
@@ -158,19 +161,6 @@ def test_export_loads_in_openevolve_with_seeds_on_their_islands(task, tmp_path):
     "change,reason",
     [
         (lambda c: c["candidate"].update(kind="files"), "kind_files"),
-        (
-            lambda c: (
-                c["task"].pop("objective"),
-                c["task"].update(combine="weighted"),
-                c.update(
-                    objectives=[
-                        {"name": "a", "direction": "minimize", "lower": 0, "upper": 1},
-                        {"name": "b", "direction": "minimize", "lower": 0, "upper": 1},
-                    ]
-                ),
-            ),
-            "multiobjective",
-        ),
     ],
 )
 def test_unsupported_tasks_are_refused_with_exit_3(task, tmp_path, change, reason):
@@ -576,3 +566,421 @@ def test_exports_freeze_the_launch_environment(task, tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{shadow}:{os.environ['PATH']}")
     result = load_evaluator(out).evaluate(str(out / "initial_program.py"))
     assert "error" not in getattr(result, "metrics", result)
+
+
+# --- multi-objective exports (plan §10.2, §10.7 check 6) ----------------------------
+
+INVALID = SQUARE.replace("[x*x for x in values]", "[]")
+OBJECTIVES = [
+    {"name": "accuracy", "direction": "maximize", "lower": 0, "upper": 1},
+    {"name": "diversity", "direction": "minimize", "lower": 0, "upper": 1},
+]
+
+
+def multiobjective(task):
+    edit_task(
+        task,
+        lambda c: (
+            c["task"].pop("objective"),
+            c["task"].update(combine="weighted"),
+            c.update(objectives=OBJECTIVES),
+        ),
+    )
+    for judge in task.glob("**/judge.py"):
+        judge.write_text(
+            judge.read_text()
+            + "\n_previous = score\ndef score(cases, records):\n    result = _previous(cases, records)\n    mse = result.pop('score', 0)\n    if result.get('valid'): result['objectives'] = {'accuracy': 1/(1+mse), 'diversity': .8 if mse == 0 else .1}\n    result['metrics'] = {'accuracy': 123.0, 'public': 1}\n    return result\n"
+        )
+
+
+def candidate_file(tmp_path, name, code):
+    path = tmp_path / name / "solution.py"
+    path.parent.mkdir()
+    path.write_text(code)
+    return path
+
+
+def test_mo_features_admit_failures_and_an_invalid_seed(task, tmp_path):
+    """--mo-features makes the objectives feature dimensions: pinned OpenEvolve's
+    database refuses any program without them, failures included."""
+    from openevolve.config import load_config
+    from openevolve.database import Program, ProgramDatabase
+
+    multiobjective(task)
+    out = tmp_path / "export"
+    exporter.export(task, out, mo_features=True)
+    config = load_config(str(out / "config.yaml"))
+    assert config.database.feature_dimensions == ["task_accuracy", "task_diversity"]
+    evaluator = load_evaluator(out)
+    seed = (task / "seed/solution.py").read_text()
+    invalid, _ = evaluator._evaluate(
+        str(candidate_file(tmp_path, "invalid", seed.replace("list(values)", "[]")))
+    )
+    valid, _ = evaluator._evaluate(
+        str(
+            candidate_file(
+                tmp_path, "valid", seed.replace("list(values)", "[x*x for x in values]")
+            )
+        )
+    )
+    # The failure sits at each objective's worst bound, and stays error-flagged.
+    assert invalid["error"].startswith("invalid:")
+    assert invalid["task_accuracy"] == 0.0 and invalid["task_diversity"] == 1.0
+    # An objective's task_ metric is never overwritten by a metric of the same name.
+    assert valid["task_accuracy"] == 1.0 and valid["task_public"] == 1.0
+    database = ProgramDatabase(config.database)
+    database.add(Program(id="seed", code=seed, metrics=invalid), target_island=0)
+    database.add(Program(id="valid", code="x = 1\n", metrics=valid), iteration=1)
+    database.add(
+        Program(id="child", code="x = 2\n", parent_id="valid", metrics=invalid),
+        iteration=2,
+    )
+    assert database.get_best_program().id == "valid"
+    assert database._program_rank_key(database.get("child"))[0] == 0
+    # Without the placeholders, the pinned database refuses the program.
+    with pytest.raises(ValueError, match="Feature dimension"):
+        database.add(
+            Program(
+                id="bare",
+                code="x = 3\n",
+                metrics={"combined_score": 0.0, "error": "x:"},
+            ),
+            iteration=3,
+        )
+
+
+def test_mo_features_run_imports_failed_children_with_their_outcome(
+    task, tmp_path, environment
+):
+    multiobjective(task)
+    edit_task(task, lambda c: c["budget"].update(proposals=3))
+    out = tmp_path / "export"
+    exporter.export(task, out, mo_features=True)
+    environment["FAKE_HEADLESS_RESPONSES"] = str(
+        responses(tmp_path, [SQUARE, INVALID, NEAR])
+    )
+    finished = run_export(out, environment)
+    assert finished.returncode == 0, finished.stderr[-3000:]
+    record = json.loads((out / "run/import.json").read_text())
+    assert record["history_complete"] and record["evaluation_mismatches"] == []
+    store = open_run(out / "run")
+    try:
+        state = store.read()
+        assert state == replay(store.events())
+        packets = list(state["packets"].values())
+        assert len(packets) == 3 and "parse_failed" not in {
+            p["outcome"] for p in packets
+        }
+        failed = [c for c in state["candidates"].values() if c["outcome"] == "invalid"]
+        assert len(failed) == 1 and failed[0]["packet"]
+        assert (
+            b"return []"
+            in engine.candidate_files(store, failed[0]["id"])["solution.py"]
+        )
+        # The placeholders are not objectives.
+        assert "objectives" not in failed[0] and "on_front" not in failed[0]
+        ranked = [c for c in state["candidates"].values() if c["fitness"] is not None]
+        assert len(ranked) == 3 and all(isinstance(c["on_front"], bool) for c in ranked)
+        assert {c["identity"] for c in objectives.front(ranked)} == {
+            state["candidates"][cid]["identity"] for cid in state["run"]["front"]
+        }
+    finally:
+        store.close()
+
+
+def test_import_refuses_missing_objectives_before_creating_the_run(task, tmp_path):
+    multiobjective(task)
+    out = tmp_path / "export"
+    exporter.export(task, out)
+    evaluator = load_evaluator(out)
+    seed = (task / "seed/solution.py").read_text()
+    seed_metrics, _ = evaluator._evaluate(str(out / "initial_program.py"))
+    child = seed.replace("list(values)", "[x*x + 2 for x in values]")
+    (out / "openevolve_output").mkdir()
+    (out / "evolution_trace.jsonl").write_text(
+        json.dumps(
+            {
+                "iteration": 1,
+                "parent_id": "root",
+                "child_id": "child",
+                "parent_code": seed,
+                "child_code": child,
+                "parent_metrics": seed_metrics,
+                # Ranked, but neither task_ objectives nor a stored evaluation.
+                "child_metrics": {"combined_score": 0.25},
+            }
+        )
+        + "\n"
+    )
+    with pytest.raises(EvolveError) as error:
+        exporter.import_run(out, tmp_path / "imported", work_root=tmp_path / "work")
+    assert (
+        error.value.code == 3
+        and "import_missing_objectives: child" in error.value.reason
+    )
+    assert not (tmp_path / "imported").exists()
+
+
+def test_exports_tell_the_proposer_about_objectives_and_fidelity(task, tmp_path):
+    single = tmp_path / "single"
+    exporter.export(task, single)
+    manifest = json.loads((single / "export.json").read_text())
+    message = json.loads((single / "config.yaml").read_text())["prompt"][
+        "system_message"
+    ]
+    assert "minimized" in message and "OpenEvolve shows" not in message
+    assert not any("Pareto front" in line for line in manifest["fidelity"])
+    multiobjective(task)
+    out = tmp_path / "export"
+    exporter.export(task, out)
+    generated = json.loads((out / "config.yaml").read_text())
+    message = generated["prompt"]["system_message"]
+    assert "- `accuracy`: maximize, bounds [0, 1], weight 1" in message
+    assert "- `diversity`: minimize, bounds [0, 1], weight 1" in message
+    assert "task_<name>" in message and "combined score (weighted)" in message
+    manifest = json.loads((out / "export.json").read_text())
+    assert any(
+        "Pareto front, front inspirations and Pareto selection are not preserved"
+        in line
+        for line in manifest["fidelity"]
+    )
+    # The evaluator gives up on eval-once before OpenEvolve gives up on it.
+    settings = load_evaluator(out).SETTINGS
+    assert settings["timeout_seconds"] < generated["evaluator"]["timeout"]
+    assert manifest["timeouts"] == {
+        "eval_once_seconds": settings["timeout_seconds"],
+        "engine_evaluation_seconds": generated["evaluator"]["timeout"],
+    }
+
+
+FAKE_ENGINE = """
+import json, os, sys, time
+from pathlib import Path
+out = Path(sys.argv[sys.argv.index("--out") + 1])
+mode = os.environ["FAKE_EVAL_MODE"]
+reported = {"schema": "universal-evolve/usage/1", "usage_status": "reported", "cost": 0.5,
+            "cost_basis": "native-reported"}
+if mode == "refuse":
+    print(json.dumps({"reason": "evaluation_identity_changed"}))
+    sys.exit(6)
+(out / "l-000001").mkdir(parents=True)
+if mode == "garbage":
+    (out / "l-000001" / "result.json").write_text(json.dumps({"usage": [reported]}))
+    (out / "l-000001" / "stdout.log").write_text("")
+    print("not json")
+    sys.exit(0)
+if mode == "write-ahead":
+    (out / "l-000001" / "out").mkdir()
+    (out / "l-000001" / "out" / "result.json").write_text(
+        json.dumps({"usage": [reported, {"schema": "universal-evolve/usage/1", "usage_status": "missing"}]})
+    )
+time.sleep(60)
+"""
+
+
+def test_failed_evaluations_still_record_evaluator_usage(task, tmp_path, monkeypatch):
+    from universal_evolve.schemas import validate
+
+    multiobjective(task)
+    out = tmp_path / "export"
+    exporter.export(task, out)
+    evaluator = load_evaluator(out)
+    fake = tmp_path / "fake_engine.py"
+    fake.write_text(FAKE_ENGINE)
+    evaluator.SETTINGS.update(engine=[sys.executable, str(fake)], timeout_seconds=3)
+    journal = out / "evaluation-usage.jsonl"
+    expected = {
+        # Killed mid-launch with nothing written ahead: usage unknown, never zero.
+        "hang": (1, ["missing"]),
+        # Killed mid-launch: what the evaluator wrote ahead (a judge does).
+        "write-ahead": (1, ["reported", "missing"]),
+        # eval-once finished a launch, then printed nothing usable.
+        "garbage": (1, ["reported"]),
+        # Refused before any launch: nothing could have been spent.
+        "refuse": (0, []),
+    }
+    for mode, (launches, statuses) in expected.items():
+        monkeypatch.setenv("FAKE_EVAL_MODE", mode)
+        metrics, _ = evaluator._evaluate(str(out / "initial_program.py"))
+        assert metrics["error"].startswith("error:") and "task_accuracy" in metrics
+        row = json.loads(journal.read_text().splitlines()[-1])
+        assert row["outcome"] == "error" and row["launches"] == launches, mode
+        assert [u["usage_status"] for u in row["usage"]] == statuses, mode
+        for record in row["usage"]:
+            validate("usage", record)
+    assert len(journal.read_text().splitlines()) == len(expected)
+
+
+def test_fake_headless_counters_are_atomic(tmp_path):
+    """Concurrent fake invocations each take their own answer (the bridge runs two)."""
+    answers = [f"answer {i}" for i in range(24)]
+    env = {
+        **os.environ,
+        "FAKE_HEADLESS_RESPONSES": str(responses(tmp_path, answers)),
+    }
+    (FAKES / "headless").chmod(0o755)
+    processes = [
+        subprocess.Popen(
+            [str(FAKES / "headless"), "opencode", "--prompt", "x"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        for _ in answers
+    ]
+    outputs = [process.communicate(timeout=60) for process in processes]
+    assert [p.returncode for p in processes] == [0] * len(answers), outputs
+    assert sorted(out.strip() for out, _ in outputs) == sorted(answers)
+
+
+# --- cost gate, usage journal, stored evaluations, operators -------------------------
+
+
+def test_headless_exports_need_a_cost_limit_or_the_flag(tmp_path):
+    from click.testing import CliRunner
+
+    from universal_evolve.cli import cli
+    from universal_evolve.compat.bridge import settings_from
+
+    task = tmp_path / "task"
+    templates.init(task)  # budget.cost_usd = 0
+    with pytest.raises(EvolveError) as error:
+        exporter.export(task, tmp_path / "refused")
+    assert error.value.code == 7
+    assert error.value.reason.startswith("cost_limit_required:")
+    assert not (tmp_path / "refused").exists()
+    # OpenEvolve's own providers do not spend through the bridge.
+    exporter.export(task, tmp_path / "openai", llm="openai", model="m")
+    out = tmp_path / "unbounded"
+    exporter.export(task, out, no_cost_limit=True)
+    manifest = json.loads((out / "export.json").read_text())
+    assert manifest["no_cost_limit"] is True and manifest["budget"]["no_cost_limit"]
+    assert any("--no-cost-limit" in line for line in manifest["fidelity"])
+    assert settings_from(out, {})["no_cost_limit"] is True
+    runner = CliRunner()
+    base = ["export", str(task), "--to", "openevolve", "--json"]
+    result = runner.invoke(cli, [*base, "--out", str(tmp_path / "cli-refused")])
+    assert result.exit_code == 7 and "cost_limit_required" in result.output
+    result = runner.invoke(
+        cli, [*base, "--out", str(tmp_path / "cli"), "--no-cost-limit"]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads((tmp_path / "cli/export.json").read_text())["no_cost_limit"]
+
+
+def traced(task, out, tmp_path, children):
+    """A trace of the seed and ``children`` (code), evaluated by the export."""
+    evaluator = load_evaluator(out)
+    seed = (task / "seed/solution.py").read_text()
+    metrics = [evaluator._evaluate(str(out / "initial_program.py"))[0]]
+    for index, code in enumerate(children):
+        metrics.append(
+            evaluator._evaluate(str(candidate_file(tmp_path, f"child-{index}", code)))[
+                0
+            ]
+        )
+    (out / "openevolve_output").mkdir(exist_ok=True)
+    (out / "evolution_trace.jsonl").write_text(
+        "".join(
+            json.dumps(
+                {
+                    "iteration": index,
+                    "parent_id": "root",
+                    "child_id": f"child-{index}",
+                    "parent_code": seed,
+                    "child_code": code,
+                    "parent_metrics": metrics[0],
+                    "child_metrics": metrics[index],
+                    "metadata": {"evolution_mode": "diff"},
+                }
+            )
+            + "\n"
+            for index, code in enumerate(children, 1)
+        )
+    )
+
+
+def test_malformed_evaluator_usage_is_missing_never_dropped(task, tmp_path):
+    out = tmp_path / "export"
+    exporter.export(task, out)
+    seed = (task / "seed/solution.py").read_text()
+    child = seed.replace("list(values)", "[x*x for x in values]")
+    traced(task, out, tmp_path, [child])
+    journal = out / "evaluation-usage.jsonl"
+    valid_rows = len(journal.read_text().splitlines())
+    reported = {
+        "schema": "universal-evolve/usage/1",
+        "usage_status": "reported",
+        "cost": 0.25,
+        "cost_basis": "native-reported",
+    }
+    with journal.open("a") as stream:
+        for line in (
+            "{not json",
+            json.dumps(["a", "list"]),
+            json.dumps({"candidate_identity": "x", "launches": 1}),
+            json.dumps({"candidate_identity": "x", "launches": 1, "usage": "none"}),
+            json.dumps(
+                {"launches": "two", "usage": [reported, {"usage_status": "bogus"}]}
+            ),
+        ):
+            stream.write(line + "\n")
+    # A stored evaluation reached through a link is never read.
+    stored = out / "evaluations" / f"{identity({'solution.py': child.encode()})}.json"
+    stored.rename(tmp_path / "elsewhere.json")
+    stored.symlink_to(tmp_path / "elsewhere.json")
+    result = exporter.import_run(out, tmp_path / "run", work_root=tmp_path / "work")
+    assert result["malformed_evaluation_usage_rows"] == 5
+    assert result["unreadable_evaluations"] == [f"evaluations/{stored.name}"]
+    store = open_run(tmp_path / "run")
+    try:
+        state = store.read()
+        evaluator_usage = [
+            u for u in state["usage"].values() if "engine_evaluation" in u["source"]
+        ]
+        statuses = sorted(u["usage_status"] for u in evaluator_usage)
+        # One missing record per malformed line or record; the valid record stays.
+        assert statuses == ["missing"] * 5 + ["reported"]
+        assert state["run"]["observed_cost"] == 0.25
+        assert state["run"]["import_evaluator_launches"] is None
+        imported = [c for c in state["candidates"].values() if c["origin"] == "packet"]
+        assert imported[0]["import"]["evaluation_stored"] is False
+        assert valid_rows == 2
+    finally:
+        store.close()
+
+
+def test_imported_programs_may_name_their_operator(task, tmp_path, monkeypatch):
+    out = tmp_path / "export"
+    exporter.export(task, out)
+    seed = (task / "seed/solution.py").read_text()
+    children = [
+        seed.replace("list(values)", f"[x*x + {i} for x in values]") for i in range(3)
+    ]
+    traced(task, out, tmp_path, children)
+    original = exporter._programs
+
+    def programs(*args):
+        found, iterations, reasons = original(*args)
+        found["child-1"]["operator"] = "crossover"
+        found["child-2"]["operator"] = "bogus"  # unknown: the mode decides
+        return found, iterations, reasons
+
+    monkeypatch.setattr(exporter, "_programs", programs)
+    result = exporter.import_run(out, tmp_path / "run", work_root=tmp_path / "work")
+    store = open_run(tmp_path / "run")
+    try:
+        candidates = store.read()["candidates"]
+        operators = {
+            source: candidates[cid]["operator"]
+            for source, cid in result["id_map"].items()
+        }
+        assert operators == {
+            "root": "seed",
+            "child-1": "crossover",
+            "child-2": "diff",
+            "child-3": "diff",
+        }
+    finally:
+        store.close()

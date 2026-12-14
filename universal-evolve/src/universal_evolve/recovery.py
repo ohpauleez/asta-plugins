@@ -3,12 +3,25 @@ import os
 import shutil
 import signal
 import subprocess
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
 from .evaluation import writable
 from .formats import fault, now
-from .store import alive, finish_reclaim, maintenance, packet_outcome, reclaim, view
+from .store import (
+    alive,
+    finish_reclaim,
+    maintenance,
+    packet_outcome,
+    reclaim,
+    usage,
+    view,
+)
+
+# A graceful worker forwards SIGTERM to Headless, whose SDK waits 2 s before it
+# escalates; killing the worker sooner would orphan Headless's process group.
+GRACEFUL_SECONDS = 5
 
 
 @contextmanager
@@ -29,6 +42,14 @@ def decisions(store):
 def kill_record(record):
     if not record:
         return
+    if record.get("graceful") and alive(record):
+        try:
+            os.killpg(record["pid"], signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + GRACEFUL_SECONDS
+        while alive(record) and time.monotonic() < deadline:
+            time.sleep(0.05)
     container = record.get("container")
     if container:
         binary, name = container
@@ -107,7 +128,34 @@ def recover(store):
                     packet_outcome(
                         state, state["packets"][pid], "error", "injection_interrupted"
                     )
+            attempt_kills = []
+            for aid, attempt in view(state["attempts"]):
+                packet = state["packets"].get(attempt["packet"])
+                if attempt["state"] == "running" and (
+                    not alive(attempt.get("owner"))
+                    or packet is not None
+                    and packet["state"] != "leased"
+                    or packet is None
+                    and state["run"]["status"] in {"stopped", "sealed", "failed"}
+                ):
+                    attempt_kills.append(attempt.get("process"))
+                    state["attempts"][aid].update(
+                        state="finished", outcome="cancelled", content_present=False
+                    )
+                    identifiers = usage(
+                        state,
+                        [
+                            {
+                                "schema": "universal-evolve/usage/1",
+                                "usage_status": "missing",
+                            }
+                        ],
+                        {"attempt": aid, "packet": attempt["packet"]},
+                    )
+                    state["attempts"][aid]["usage"] = identifiers
             kills, taken = reclaim(state)
+        for record in attempt_kills:
+            kill_record(record)
         for _, record in kills:
             kill_record(record)
         if taken:

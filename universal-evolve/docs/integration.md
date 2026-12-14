@@ -6,9 +6,49 @@ There are three ways to integrate with `universal-evolve`:
 2. **Drive a search:** act as the orchestrator or proposer through `ask` and `tell`, notes and injections.
 3. **Consume results:** use the read commands and the open record.
 
-The engine is independent of Asta. Until the Phase 2 passthrough exists, call `universal-evolve` directly;
-`asta evolve` is not registered yet. The normative contract is [spec.md](spec.md). This guide describes what the
+The engine is independent of Asta. Call `universal-evolve` directly, or the fork's `asta evolve` local-development
+passthrough. No hosted engine tag exists yet; install the local package or set `ASTA_EVOLVE_SOURCE` to its checkout.
+The normative contract is [spec.md](spec.md). This guide describes what the
 current build does.
+
+## Native unattended proposer
+
+Set `[proposer] kind = "headless"` (agent/model/effort, message/files mode, profile, billing, timeout and
+concurrency), or `kind = "command"` with an argv containing `{workspace}` and optionally `usage_file`.
+Use `start`, then `run`. The runner holds `run.lock`, but other processes may ask/tell/status normally.
+
+- **Explicit choices.** A run started in-session needs `run --proposer`. A Headless run needs `budget.cost_usd > 0`
+  or `--no-cost-limit`. Before the first call, `run` prints the agent, resolved model and limits on stderr.
+- **Records.** The effective proposer goes to `proposer.toml`; `run.toml` stays as frozen at `start`. Each `run`
+  appends its preflight to the run's history.
+- **Attempts.** Every attempt is counted before a registration-gated physical call. SDK and CLI use the same
+  Headless mapping. Named containers and registered process groups are killed on stop, timeout and recovery; a
+  cancelled worker gets 5 s to let the SDK end Headless's own process group. Calls may repeat after a crash;
+  neither proposal nor attempt budget is refunded. Raw responses and usage are published under `attempts/a-*/`.
+- **Leases.** While a call runs, the runner renews its lease when less than half is left. Renewal sets a floor
+  and never stacks, so a dead runner's leases expire within one lease period.
+- **Failures.** A packet too large for the agent's prompt is skipped; 10 in a row exit 12. Any other runner
+  failure (not a limit, the cost threshold or an operator stop) cancels the running calls, which stay counted,
+  records `runner_failed` and exits non-zero. The run stays as a crash would leave it, so `run` resumes it. With a
+  cost threshold, those cancelled calls have unknown cost, so `unknown_cost = "stop"` may still stop the run.
+
+Headless files/cooperative requires explicit `--trust-local`. Contained Headless requires a working Docker
+interface (a compatible Podman service/client is usable); no fallback. A contained worker runs with only a filtered
+environment: the operator's other credentials and harness variables never reach Headless. Only named
+authentication files are staged, not host plugins/settings or OpenCode's session database. OpenCode v1's
+`auth.json` reaches the container only with the Headless fork's `opencode-docker-auth-seed` capability; OpenCode
+v2's database login is not portable, so use a container login or API-key variables. The image's native agent
+version must also be checked before live acceptance.
+
+OpenCode v2 needs the Headless fork (0.7.1, capability `opencode-v2`); preflight refuses upstream 0.7.0. The fork
+runs v2 with `--standalone`, because v2's shared background service ignores the read-only permissions Headless
+supplies. With the fork, `HEADLESS_AGENT_BIN` can wrap a cooperative agent's executable (for example in
+bubblewrap); Headless refuses it with `--docker`, and contained workers drop it.
+
+`tell` stores its safely read raw response in `submissions/s-*/`, with the path and candidate-style byte hash
+on the packet, before protected-region restoration. A managed message response is already published with its
+attempt, so the packet's `submission` names that attempt instead of a copy. In-session physical calls are still
+unknown and are reported as incomplete histories; raw submissions alone do not justify a complete-history claim.
 
 ---
 
@@ -119,10 +159,8 @@ These tables are implemented, and are validated like the rest of the file:
 | Table | Keys (default) |
 |---|---|
 | `[evaluation]` | `profile` (`cooperative`), `runtime` (`bwrap`, `podman` or `docker`; the default is the first one available), `cleanup` (`process-group`, or `systemd-scope`), `claim_ttl` (`60s`), `environment` (frozen at `start`), `pass_env` (`[]`) |
-| `[search]` | `islands` (3), `island_capacity` (20), `migration_interval` (25), `alpha` (1.0), `epsilon` (0.1), `inspirations` (3), `repair_pool_size` (10), `repair_attempts` (2), `operators` (`{diff = 0.55, rewrite = 0.25, crossover = 0.1, fix = 0.1}`), `outside_edits` (`restore`), `feedback_max_chars` (4,000), `research.after` (off; only sets `research_due` in `status`) |
-| `[proposer]` | Only `kind = "in-session"` and `profile = "cooperative"` are accepted in this build. `max_prompt_bytes` (120,000) caps message-mode packets. The other keys are validated but not used yet; in particular, `ask` uses files mode unless you pass `--mode message` |
-
-`search.selection = "pareto"`, `[[objectives]]` and any other proposer kind are rejected at `start`.
+| `[search]` | `islands` (3), `island_capacity` (20), `migration_interval` (25), `alpha` (1.0), `epsilon` (0.1), `inspirations` (3), `repair_pool_size` (10), `repair_attempts` (2), `operators` (`{diff = 0.55, rewrite = 0.25, crossover = 0.1, fix = 0.1}`), `outside_edits` (`restore`), `feedback_max_chars` (4,000), `research.after` (off; only sets `research_due` in `status`), `front_capacity` (64), `front_inspirations` (true; multi-objective tasks only), `selection` (`scalar`; `pareto` needs `[[objectives]]`). Experimental technique switches, all off by default: `init`, `repair`, `explore` (needs `notes.interval`), `bandit`, `island_models`, `preset`, `notes`, `dedup`, `archive` |
+| `[proposer]` | `kind` (`in-session`, `headless` or `command`), `profile`, `mode`, `agent`, `model`, `effort`, `billing`, `timeout`, `concurrency`, `max_prompt_bytes` (0: the agent's matrix limit; 120,000 for packets otherwise). Headless only: `[[proposer.models]]` and `[[proposer.tiers]]` (a tier may not weaken the profile) |
 
 ### 1.4 Evaluators
 
@@ -234,6 +272,54 @@ without running it. It writes `TASK/validation.json`, which is never treated as 
 
 `eval-once TASK DIR --out OUT` runs the full development plan for one candidate, without a run.
 
+### 1.9 Declared objectives and judge components
+
+`init DIR --objectives 2` scaffolds a multi-objective task. Declare 2–4 objective
+names, directions, finite normalization bounds and positive weights in
+`[[objectives]]`. Use `task.combine = "weighted"`, `"chebyshev"` or
+`"lexicographic"` instead of `task.objective`; lexicographic tasks additionally
+declare distinct priorities and `combine_resolution`. The scorer returns an
+`objectives` map, **not a score**. The engine aggregates each objective, clips and
+normalizes it, then computes the ranking score. Bounds and combinations are part
+of the evaluation identity. Reports preserve raw objectives and clipping.
+
+Scalar selection stays the default. `best --front` inspects the bounded front;
+reports include normalized hypervolume and 2-D projections. `verify --front` and
+`finalize --front` consume the final budget and never alter development fitness.
+Pareto selection and other experimental techniques remain explicit switches.
+
+Packets show the declared objectives (direction, bounds, weights or priorities,
+the combination) and the parent's raw values in both modes, and the OpenEvolve and
+Shinka exports put the same section in their task message.
+
+`universal_evolve.judge.assess(settings, code)` is a trusted scoring component.
+Put the pinned model and rubric in a file listed in `evaluate.inputs`, set at
+least three repeats, and retain its `usage` in the result. The settings file also
+pins the Headless binary's SHA-256 and the SHA-256 of the judge's prompt template
+and of the OpenCode wrapper, so all of them are in the evaluation identity. The
+submission reaches the judge as one JSON string with the instructions restated
+after it. Its output contributes gates and public metrics, never the entire
+score; a malformed answer fails closed. Unauthorized calls are refused. The
+component checkpoints usage before and after dispatch so later scorer errors do
+not erase reported or missing usage. Keep the judge's timeout plus 63 s of margin
+inside `score_timeout`.
+
+Claude/Codex use Headless `--allow none`. OpenCode requires the compatible local
+fork plus the no-tools wrapper (`templates/opencode_no_tools.py`) as
+`HEADLESS_AGENT_BIN`; read-only is **not** tool-free. The wrapper starts its own
+authenticated server with an empty configuration directory, deny policies for
+tools, MCP servers, plugins, skills and web search, and sharing off; it checks
+that the server is its own and loaded only that configuration, waits for the exact
+requested model, does not substitute it, and never falls back to another server
+(exit 86 before any prompt). Do not pass `GITHUB_TOKEN` as an evaluation
+credential. Tool policy does not imply host filesystem confidentiality for
+cooperative candidates.
+
+`scripts/prepare-phase3.py` generates a judge example with pinned Kimi max and
+separate final inputs, plus Sol-high Banking77 classification and both declared-
+objective development tasks. Preparation makes no model calls; model-call
+authorization must be reviewed separately from the campaign spending threshold.
+
 ---
 
 ## 2. Drive a search
@@ -260,7 +346,7 @@ universal-evolve start TASK --run RUN --work-root ~/tmp/evolve-work --json
 universal-evolve ask RUN --n 3 --json        # up to 3 packets, each with a workspace path
 # For each workspace: read packet.md; write response/files/* (and optionally response/summary.md)
 universal-evolve tell RUN p-000001 --json
-universal-evolve renew RUN p-000002 --by 30m
+universal-evolve renew RUN p-000002 --by 30m   # at least 30 minutes from now; never stacks
 universal-evolve abandon RUN p-000003
 ```
 
@@ -292,10 +378,12 @@ unowned claim. `status` shows the number waiting as `pending_evaluations`. `work
 among N processes; `evaluate.workers` still caps launches across all of them.
 
 **What a packet holds** besides the parent and the task: the run notes, up to `search.inspirations` other ranked
-candidates, the parent's feedback and visible metrics, a unified diff of what the parent changed from its own
-parent (in `feedback.md`), and the parent's evaluator artifacts marked `visible: true` (in `artifacts/`). When a
-message-mode packet is too large, inspirations, notes, context, artifacts and feedback are dropped or shortened in
-that order; the parents never are.
+candidates, the parent's score, outcome, feedback and visible metrics, a unified diff of what the parent changed from
+its own parent (in `feedback.md`), the same evaluation for the secondary parent and each inspiration (in
+`evaluations.md`; inline next to their code in message mode), and the parent's evaluator artifacts marked
+`visible: true` (in `artifacts/`). When a message-mode packet is too large, inspirations (with their evaluations),
+notes, context, artifacts, the secondary parent's feedback and the parent's feedback are dropped or shortened in that
+order; the parents never are.
 
 ### 2.3 Budgets, and how a run ends
 

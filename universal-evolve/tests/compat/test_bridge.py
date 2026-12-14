@@ -166,6 +166,28 @@ def test_unknown_cost_stops_spending_when_a_threshold_is_set(tmp_path, monkeypat
     assert result["spending_stopped"] == "unknown_cost"
 
 
+def test_evaluator_model_usage_also_stops_bridge_spending(tmp_path):
+    bridge = make(tmp_path, cost_usd=0.01, cost_bases=["native-reported"])
+    journal = tmp_path / "evaluation-usage.jsonl"
+    journal.write_text(
+        json.dumps(
+            {
+                "usage": [
+                    {
+                        "usage_status": "reported",
+                        "cost": 0.02,
+                        "cost_basis": "native-reported",
+                    }
+                ]
+            }
+        )
+        + "\n"
+    )
+    assert bridge._spending_allowed() == "cost_usd"
+    assert bridge.evaluation_cost == 0.02
+    assert bridge._spending_allowed() == "cost_usd" and bridge.evaluation_cost == 0.02
+
+
 def test_the_bridge_exits_with_the_watched_process(tmp_path):
     watched = subprocess.Popen(["sleep", "1"])
     bridge = Bridge(
@@ -181,3 +203,17 @@ def test_the_bridge_exits_with_the_watched_process(tmp_path):
     watched.wait()
     thread.join(timeout=10)
     assert not thread.is_alive()
+
+
+def test_spending_needs_a_threshold_or_an_explicit_opt_out(tmp_path):
+    from universal_evolve.compat.bridge import bridge_openevolve
+    from universal_evolve.errors import EvolveError
+
+    options = {"binary": str(FAKE), "work_root": tmp_path / "work", "idle": "1s"}
+    with pytest.raises(EvolveError) as error:
+        bridge_openevolve(tmp_path / "out", overrides={}, **options)
+    assert error.value.code == 7 and "cost_limit_required" in error.value.reason
+    # The preflight alone spends nothing and stays available.
+    assert bridge_openevolve(
+        tmp_path / "out", check_only=True, overrides={}, **options
+    )["checked"]

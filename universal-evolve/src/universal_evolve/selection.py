@@ -3,6 +3,7 @@
 import hashlib
 import random
 
+from . import objectives, techniques
 from .errors import EvolveError
 from .store import emit, values
 
@@ -26,7 +27,11 @@ def decide(state: dict, sequence: int):
         cid for island_members in run["islands"].values() for cid in island_members
     }
     archive = ranked(candidates[cid] for cid in archive_ids)
-    pool = ranked(members) or archive
+    pool = (
+        objectives.ordering(members)
+        if config["selection"] == "pareto"
+        else ranked(members)
+    ) or archive
     repairs = [
         c
         for c in candidates.values()
@@ -34,6 +39,7 @@ def decide(state: dict, sequence: int):
         and (c.get("feedback") or c["origin"] == "seed")
         and c.get("repair_attempts", 0) < config["repair_attempts"]
         and not c.get("repaired")
+        and c.get("outcome_reason") != "not_promoted"
     ]
     repairs = sorted(repairs, key=lambda c: c["seq_created"], reverse=True)[
         : config["repair_pool_size"]
@@ -41,11 +47,16 @@ def decide(state: dict, sequence: int):
     operators = config["operators"]
     operator = rng.choices(list(operators), weights=list(operators.values()))[0]
     if pool:
+        ranks = (
+            objectives.ranks(pool)
+            if config["selection"] == "pareto"
+            else {c["id"]: i + 1 for i, c in enumerate(pool)}
+        )
         parent = (
             rng.choice(pool)
             if rng.random() < config["epsilon"]
             else rng.choices(
-                pool, weights=[(i + 1) ** -config["alpha"] for i in range(len(pool))]
+                pool, weights=[ranks[c["id"]] ** -config["alpha"] for c in pool]
             )[0]
         )
     elif repairs:
@@ -69,6 +80,10 @@ def decide(state: dict, sequence: int):
             parent = repairs[0]
         else:
             operator = "diff"
+    adjusted = techniques.override_operator(
+        state, {"operator": operator, "parents": [parent["id"]]}, rng
+    )
+    operator, parent = adjusted["operator"], candidates[adjusted["parents"][0]]
     secondary = None
     if operator == "crossover":
         others = [c for c in archive if c["id"] != parent["id"]]
@@ -90,6 +105,31 @@ def decide(state: dict, sequence: int):
     ]
     if other and wanted > 2:
         inspirations += rng.sample(other, min(wanted - 2, len(other)))
+    if wanted >= 3 and run["config"].get("objectives") and config["front_inspirations"]:
+        choices = [
+            candidates[cid]
+            for cid in run.get("front", [])
+            if cid not in excluded | set(inspirations[:2])
+        ]
+        if choices:
+            weakest = (
+                min(
+                    parent["normalized"],
+                    key=lambda name: (parent["normalized"][name], name),
+                )
+                if parent.get("normalized")
+                else sorted(choices[0]["normalized"])[0]
+            )
+            chosen = rng.choices(
+                choices, weights=[c["normalized"][weakest] + 1e-12 for c in choices]
+            )[0]["id"]
+            # The front pick takes the first slot after the island's top 2, unless it
+            # was already drawn later, so no slot is lost.
+            rest = inspirations[2:]
+            rest = (
+                [cid for cid in rest if cid != chosen] if chosen in rest else rest[1:]
+            )
+            inspirations = inspirations[:2] + [chosen] + rest
     return {
         "island": island,
         "operator": operator,
@@ -102,9 +142,15 @@ def _place(state: dict, island: str, pool, capacity: int):
     """Keep the best ``capacity`` of ``pool`` on ``island``; report who left."""
     run = state["run"]
     before = set(run["islands"][island])
-    selected = [
-        c["id"] for c in ranked(state["candidates"][cid] for cid in pool)[:capacity]
-    ]
+    candidates = [state["candidates"][cid] for cid in pool]
+    ordered = (
+        objectives.ordering(candidates)
+        if run["config"]["search"]["selection"] == "pareto"
+        else ranked(candidates)
+    )
+    if run["config"]["search"].get("archive"):
+        ordered = techniques.cell_order(candidates, run["config"]["search"]["archive"])
+    selected = [c["id"] for c in ordered[:capacity]]
     run["islands"][island] = selected
     for cid in sorted(before - set(selected)):
         emit(state, "evicted", {"candidate": cid, "island": int(island)})
@@ -116,6 +162,31 @@ def admit(state: dict, candidate: dict):
     config = run["config"]["search"]
     island = str(candidate["island"])
     pool = list(dict.fromkeys([*run["islands"][island], candidate["id"]]))
+    if config.get("dedup") == "behavior" and candidate.get("functional_duplicate_of"):
+        # Refused unless strictly better than its best behavioural twin.
+        twin = ranked(
+            c
+            for c in values(state["candidates"])
+            if c["id"] != candidate["id"]
+            and c.get("fitness") is not None
+            and c.get("fingerprint") == candidate["fingerprint"]
+        )[0]
+        if twin["fitness"] >= candidate["fitness"]:
+            pool.remove(candidate["id"])
+            candidate.update(
+                outcome_reason="functional_duplicate_not_better",
+                functional_duplicate_best=twin["id"],
+            )
+    archive = config.get("archive")
+    if archive:
+        coordinate = techniques.cell(candidate, archive)
+        candidate["archive_cell"] = list(coordinate) if coordinate else None
+        if coordinate is None:
+            # Placed by fitness, as in v0; status warns (run record).
+            candidate["archive_unplaced"] = True
+            candidate["outcome_reason"] = (
+                candidate.get("outcome_reason") or "archive_descriptor_missing"
+            )
     selected = _place(state, island, pool, config["island_capacity"])
     candidate["admitted_island"] = candidate["id"] in selected
     candidate["outcome"] = "admitted" if candidate["admitted_island"] else "rejected"

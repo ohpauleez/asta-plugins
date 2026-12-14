@@ -6,7 +6,15 @@ import time
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from . import __version__, evaluation, packets, responses, selection
+from . import (
+    __version__,
+    evaluation,
+    objectives,
+    packets,
+    responses,
+    selection,
+    techniques,
+)
 from . import config as configuration
 from .errors import EvolveError, FenceLost
 from .formats import (
@@ -166,14 +174,30 @@ def _candidate(
 
 def _create_seed(store, index, files):
     """Publish one seed candidate and claim its evaluation (or mark it a duplicate)."""
-    islands = store.read()["run"]["config"]["search"]["islands"]
+    run = store.read()["run"]
+    islands = run["config"]["search"]["islands"]
+    # A model-generated (diverse) seed keeps the auxiliary call that wrote it.
+    source = run.get("seed_provenance", {}).get(str(index))
     with publication(store):
         cid = store.allocate("c")
         publish_files(
             store.path / "candidates" / cid,
             {"files/" + p: b for p, b in files.items()},
         )
-        record = _candidate(store, cid, files, island=index % islands)
+        record = _candidate(
+            store,
+            cid,
+            files,
+            island=index % islands,
+            summary=source["summary"] if source else "",
+        )
+        if source:
+            record["proposer"].update(source["proposer"])
+            record.update(
+                attempts=[source["attempt"]],
+                usage={"records": source["usage"]},
+                provenance={"kind": source["kind"], "attempt": source["attempt"]},
+            )
         with store.tx(
             "candidate_created", {"candidate": cid, "origin": "seed"}
         ) as state:
@@ -282,7 +306,7 @@ def _create_run(
         ]
     limitations += [
         "The evaluation identity does not cover installed libraries; pin them with an image or a lockfile in inputs.",
-        "Phase-0 development build; see docs/evidence.md for incomplete release gates.",
+        "Development build; see docs/evidence.md for incomplete release gates.",
     ]
     try:
         with store.tx("run_started", {"version": __version__}) as state:
@@ -331,20 +355,23 @@ def start(
     final_exposed=(),
     seed_files=None,
     raw_config=None,
+    headless_binary="headless",
 ):
     if raw_config is None:
         task, config = configuration.load(task, overrides)
     else:
         task, config = task.resolve(), configuration.normalize(raw_config)
     selected_runtime = evaluation.preflight(config)
+    if config["search"].get("init", {}).get("diverse_seeds") and (
+        config["proposer"]["kind"] != "headless" or config["budget"]["cost_usd"] <= 0
+    ):
+        raise EvolveError("diverse_seeds_require_explicit_headless_and_cost_limit", 7)
     if selected_runtime:
         config["evaluation"]["runtime"] = selected_runtime
     # Launches never inherit the caller's environment; freeze the base now.
     config["evaluation"]["environment"] = configuration.environment(config)
-    if config["proposer"]["kind"] != "in-session":
-        raise EvolveError("unattended_proposers_are_phase_2", 7)
-    if config["search"]["selection"] != "scalar":
-        raise EvolveError("pareto_selection_is_phase_3")
+    if config["search"]["selection"] != "scalar" and not config.get("objectives"):
+        raise EvolveError("pareto_selection_requires_objectives")
     work = configuration.work_root(
         work_root
         or Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
@@ -399,11 +426,28 @@ def start(
         responses.apply(files, dict(files), config)
         seeds.append(files)
     _check_seed_regions(config, seeds)
-    required = len(seeds) * configuration.plan_size(config["evaluate"])
+    diverse_count = (
+        config["search"].get("init", {}).get("count", 3)
+        if config["search"].get("init", {}).get("diverse_seeds")
+        else 0
+    )
+    if len(seeds) + diverse_count > 17:
+        raise EvolveError("too_many_diverse_seeds", 3)
+    required = (
+        (len(seeds) + diverse_count)
+        * configuration.plan_size(config["evaluate"])
+        * (config["evaluate"]["infra_retries"] + 1 if diverse_count else 1)
+    )
     if config["budget"]["evaluations"] < required:
         raise EvolveError("evaluation_budget_cannot_cover_seeds", 4)
     identity_cache = evaluation.DictCache()
     eval_identity = evaluation.evaluation_identity(config, task, cache=identity_cache)
+    auxiliary_preflight = None
+    if diverse_count:
+        from .auxiliary import preflight
+
+        # A misconfigured proposer fails here (exit 7), before the run exists.
+        auxiliary_preflight = preflight(config, headless_binary, work)
     frozen = {
         config["task"]["description"]: read_regular(
             task, config["task"]["description"], 16 * 1024**2
@@ -431,6 +475,13 @@ def start(
             cid = _create_seed(store, index, files)
             if cid in store.read()["claims"]:
                 evaluate_claim(store, cid)
+        if config["search"].get("init", {}).get("diverse_seeds") and not any(
+            c["outcome"] in {"error", "cancelled"}
+            for c in store.read()["candidates"].values()
+        ):
+            from .auxiliary import diverse_seeds
+
+            diverse_seeds(store, seeds, headless_binary, auxiliary_preflight)
         with store.tx("seed_evaluated") as state:
             _seeds_finished(state)
         sync(store)
@@ -444,12 +495,12 @@ def status(store):
     return run_record(state, seq)
 
 
-def ask(store, *, mode="files"):
+def ask(store, *, mode="files", managed=False):
     with decisions(store):
-        return _ask(store, mode=mode)
+        return _ask(store, mode=mode, managed=managed)
 
 
-def _ask(store, *, mode):
+def _ask(store, *, mode, managed=False):
     with store.tx("leases_checked") as state:
         maintenance(state)
     state = store.read()
@@ -463,6 +514,16 @@ def _ask(store, *, mode):
     state, decision_state_seq = store.snapshot()
     sequence = int(pid[2:])
     decision = selection.decide(state, sequence)
+    if managed:
+        effective = techniques.proposer(state, sequence, decision)
+        state = {
+            **state,
+            "run": {
+                **state["run"],
+                "config": {**state["run"]["config"], "proposer": effective},
+            },
+        }
+        mode = effective["mode"]
     parents = {
         role: candidate_files(store, cid)
         for role, cid in zip(("parent", "secondary"), decision["parents"])
@@ -494,6 +555,7 @@ def _ask(store, *, mode):
             lease=lease,
             grandparent=grandparent,
             artifacts=visible_artifacts(store, state, primary["id"]),
+            managed=managed,
         )
     except EvolveError as exc:
         if exc.code == 12:
@@ -517,6 +579,7 @@ def _ask(store, *, mode):
             "workspace": str(workspace),
             "mode": mode,
             "packet": packet,
+            **({"managed": True, "proposer": config["proposer"]} if managed else {}),
             "decision_state_seq": decision_state_seq,
             **decision,
         }
@@ -580,8 +643,14 @@ def _submit(
     usage_record=None,
     proposer=None,
     extras=(),
+    raw_response=None,
+    submission=None,
 ):
     with publication(store):
+        # A managed message response is already published with its attempt.
+        if raw_response is not None and submission is None:
+            submission = "submissions/" + store.allocate("s")
+            publish_files(store.path / submission, raw_response)
         cid = None
         if files is not None:
             cid = store.allocate("c")
@@ -620,7 +689,15 @@ def _submit(
             packet.update(
                 state="submitted", submitted=timestamp(), ignored_files=list(extras)
             )
-            if origin == "packet" and usage_record is None:
+            if submission and raw_response is not None:
+                packet.update(
+                    submission=submission, submission_identity=identity(raw_response)
+                )
+            if (
+                origin == "packet"
+                and usage_record is None
+                and not packet.get("managed")
+            ):
                 usage_record = {
                     "schema": "universal-evolve/usage/1",
                     "usage_status": "missing",
@@ -635,9 +712,29 @@ def _submit(
                 packet_outcome(state, packet, failure[0], failure[1])
             else:
                 if proposer:
-                    record["proposer"].update(proposer)
-                record["proposer"]["profile"] = "cooperative"
+                    # Only the route; never a run's whole models/tiers lists.
+                    record["proposer"].update(
+                        {
+                            k: v
+                            for k, v in proposer.items()
+                            if k in techniques.ROUTE_KEYS
+                        }
+                    )
+                record["proposer"]["profile"] = packet.get("proposer", {}).get(
+                    "profile", "cooperative"
+                )
                 record["proposer"]["mode"] = packet.get("mode")
+                if packet.get("repair_root"):
+                    record["repair_root"] = packet["repair_root"]
+                record["attempts"] = list(packet.get("attempt_ids", []))
+                if packet.get("managed"):
+                    record["usage"] = {
+                        "records": [
+                            uid
+                            for aid in record["attempts"]
+                            for uid in state["attempts"][aid].get("usage", [])
+                        ]
+                    }
                 original = find_original(state, record["identity"])
                 state["candidates"][cid] = record
                 packet["candidate"] = cid
@@ -705,7 +802,18 @@ def _classify(reason: str) -> str:
     return "parse_failed"
 
 
-def tell(store, pid, *, message=None, no_wait=False, usage_record=None, proposer=None):
+def tell(
+    store,
+    pid,
+    *,
+    message=None,
+    no_wait=False,
+    usage_record=None,
+    proposer=None,
+    submission=None,
+):
+    """Submit, evaluate and commit. ``submission`` names an already published
+    folder holding ``message`` as ``response.txt`` (a managed attempt's)."""
     with store.tx("leases_checked") as state:
         maintenance(state)
     state = store.read()
@@ -721,6 +829,11 @@ def tell(store, pid, *, message=None, no_wait=False, usage_record=None, proposer
     config = state["run"]["config"]
     parent = candidate_files(store, packet["parents"][0])
     failure, child, summary, restored, extras = None, None, "", False, []
+    raw_response = (
+        {"response.txt": message if isinstance(message, bytes) else message.encode()}
+        if message is not None
+        else None
+    )
     try:
         if message is not None:
             child, summary = responses.parse(message, parent)
@@ -730,6 +843,8 @@ def tell(store, pid, *, message=None, no_wait=False, usage_record=None, proposer
                 list(parent),
                 config["candidate"]["max_bytes"],
             )
+            raw_response = {"files/" + path: content for path, content in child.items()}
+            raw_response["summary.md"] = summary.encode()
         child, restored = responses.apply(parent, child, config)
     except EvolveError as exc:
         failure, child = (_classify(exc.reason), exc.reason), None
@@ -744,7 +859,14 @@ def tell(store, pid, *, message=None, no_wait=False, usage_record=None, proposer
         usage_record=usage_record,
         proposer=proposer,
         extras=extras,
+        raw_response=raw_response,
+        submission=submission if message is not None else None,
     )
+
+
+def fail(store, pid, reason):
+    """Resolve a leased packet as ``error`` without a candidate (no proposal content)."""
+    return _submit(store, pid, None, "", failure=("error", reason))
 
 
 def _primary_seed(store):
@@ -813,11 +935,13 @@ def inject(store, source: Path, *, island=None, no_wait=False, note_file=None):
     )
 
 
-def note_add(store, file: Path, *, author="operator", usage_record=None):
+def note_add(store, file: Path, *, author="operator", usage_record=None, attempt=None):
     content = file.read_bytes()
     if len(content) > 65536:
         raise EvolveError("note_too_large")
     content_text = text(content)
+    # An auxiliary summary links the recorded attempt that wrote it.
+    link = {"attempt": attempt} if attempt else {}
     with decisions(store), publication(store):
         nid = store.allocate("n")
         row = {
@@ -828,6 +952,7 @@ def note_add(store, file: Path, *, author="operator", usage_record=None):
             "author": author,
             "created": timestamp(),
             "content": content_text,
+            **link,
         }
         with store.tx(
             "note_added",
@@ -836,6 +961,7 @@ def note_add(store, file: Path, *, author="operator", usage_record=None):
                 "sha256": row["sha256"],
                 "size": len(content),
                 "author": author,
+                **link,
             },
         ) as state:
             if state["run"]["status"] in {"sealed", "failed"}:
@@ -985,8 +1111,43 @@ def evaluate_claim(store, key):
     if final:
         plan_config["evaluate"] = config["final"]
     identity_changed = False
+    promotions = []
     try:
-        result = evaluation.plan(plan_config, execute)
+
+        def promotion(stage, score):
+            # Recorded with the snapshot seq, so a replay recomputes it.
+            snapshot, seq = store.snapshot()
+            decision = {
+                **techniques.promotion(snapshot, candidate_id, stage, score, config),
+                "state_seq": seq,
+            }
+            with store.tx("promotion_decided", {"candidate": candidate_id, **decision}):
+                pass
+            promotions.append(decision)
+            return decision["promoted"]
+
+        result = evaluation.plan(
+            plan_config,
+            execute,
+            promote=promotion
+            if not final and "promote" in plan_config["evaluate"]
+            else None,
+        )
+        if promotions:
+            result["promotion"] = promotions[-1]
+        if promotions and not promotions[-1]["promoted"]:
+            # The last stage never ran: no empty stage entry, and no repair.
+            skipped, screen = promotions[-1]["stage"], promotions[-1]["screen_stage"]
+            result.update(
+                outcome_reason="not_promoted",
+                screened_at=screen,
+                stages=[s for s in result["stages"] if s["stage"] != skipped],
+                feedback=f"Not promoted to stage {skipped}: its {screen} score is "
+                f"outside its island's top {promotions[-1]['top_k']}.\n"
+                + result["feedback"].removeprefix(
+                    f"Screened out at stage {skipped}.\n"
+                ),
+            )
     except EvolveError as exc:
         if isinstance(exc, FenceLost):
             raise
@@ -1037,6 +1198,9 @@ def evaluate_claim(store, key):
         else:
             candidate = current["candidates"][candidate_id]
             candidate.update(result)
+            if current["run"]["config"]["search"].get("repair", {}).get("immediate"):
+                # Fresh until the next issuance (techniques.fresh_failure).
+                candidate["resolved_issued"] = current["run"]["issued"]
             if candidate["fitness"] is not None:
                 fingerprint = candidate.get("fingerprint")
                 if fingerprint:
@@ -1052,6 +1216,7 @@ def evaluate_claim(store, key):
                             previous, key=lambda c: c["seq_created"]
                         )["id"]
                 selection.admit(current, candidate)
+                objectives.update_front(current)
             record_products(current, candidate)
             if candidate["packet"]:
                 packet = current["packets"][candidate["packet"]]
@@ -1062,13 +1227,14 @@ def evaluate_claim(store, key):
                     candidate["outcome"],
                     candidate.get("outcome_reason"),
                 )
+                techniques.reward(current, packet)
             target = config["task"].get("target")
             if (
                 target is not None
                 and candidate["fitness"] is not None
                 and (
                     candidate["score"] >= target
-                    if config["task"]["objective"] == "maximize"
+                    if objectives.direction(config) == "maximize"
                     else candidate["score"] <= target
                 )
             ):

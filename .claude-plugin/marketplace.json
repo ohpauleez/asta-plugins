@@ -8,6 +8,18 @@
   },
   "plugins": [
     {
+      "name": "asta-evolve",
+      "source": "./plugins/asta-evolve",
+      "description": "Set up evaluators, evolve programs and prompts, and inspect independently scored results.",
+      "version": "0.132.0",
+      "author": {"name": "Ai2 Asta Team"},
+      "repository": "https://github.com/allenai/asta-plugins",
+      "license": "Apache-2.0",
+      "keywords": ["asta", "evolution", "optimization"],
+      "strict": false,
+      "dependencies": ["asta-tools", "asta-flows"]
+    },
+    {
       "name": "asta-tools",
       "source": "./plugins/asta-tools",
       "description": "Paper search, metadata, document management, literature reports, experiments, and theory generation for scientific research",

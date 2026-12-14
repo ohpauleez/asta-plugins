@@ -15,7 +15,11 @@ Behaviour comes from the environment:
 - ``FAKE_HEADLESS_RESPONSES``: a JSON list of final messages, used in turn;
 - ``FAKE_HEADLESS_LOG``: a file that gets one JSON line per invocation;
 - ``FAKE_HEADLESS_VERSION``, ``FAKE_HEADLESS_PROTOCOL``, ``FAKE_HEADLESS_CLAUDE_VERSION``,
-  ``FAKE_HEADLESS_UNAVAILABLE`` (comma-separated agents), ``FAKE_HEADLESS_DOCKER`` (0 or 1).
+  ``FAKE_HEADLESS_OPENCODE_VERSION``, ``FAKE_HEADLESS_UNAVAILABLE`` (comma-separated agents),
+  ``FAKE_HEADLESS_DOCKER`` (0 or 1);
+- ``FAKE_HEADLESS_FEATURES``: comma-separated capability features (default: the fork's).
+
+The log also records the names (never the values) of the environment it received.
 """
 
 import json
@@ -41,9 +45,13 @@ VALUE_FLAGS = {
     "--timeout",
     "--sdk-format",
     "--docker-image",
+    "--docker-arg",
 }
 BOOLEAN_FLAGS = {"--docker", "--usage", "--print-command", "--json", "--check", "--version"}
 VERSION = os.environ.get("FAKE_HEADLESS_VERSION", "0.7.0")
+FEATURES = os.environ.get(
+    "FAKE_HEADLESS_FEATURES", "opencode-v2,agent-bin-override,opencode-docker-auth-seed"
+)
 PROTOCOL = int(os.environ.get("FAKE_HEADLESS_PROTOCOL", "1"))
 
 
@@ -91,12 +99,25 @@ def parse(argv):
     return positional, options
 
 
+def take(counter):
+    """The next index of a counter file shared by concurrent invocations, atomically."""
+    import fcntl
+
+    with open(counter, "a+") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        stream.seek(0)
+        n = int(stream.read() or 0)
+        stream.seek(0)
+        stream.truncate()
+        stream.write(str(n + 1))
+        stream.flush()
+        return n
+
+
 def mode():
     script = os.environ.get("FAKE_HEADLESS_SCRIPT")
     if script:
-        counter = Path(script + ".n")
-        n = int(counter.read_text()) if counter.exists() else 0
-        counter.write_text(str(n + 1))
+        n = take(script + ".n")
         modes = json.loads(Path(script).read_text())
         return modes[min(n, len(modes) - 1)]
     return os.environ.get("FAKE_HEADLESS_MODE", "respond")
@@ -134,7 +155,10 @@ def main():
         print(envelope("version", {"version": VERSION}) if sdk else VERSION)
         return
     if positional[:1] == ["capabilities"]:
-        print(envelope("capabilities", {"cliVersion": VERSION, "protocolVersion": PROTOCOL, "agents": AGENTS}))
+        data = {"cliVersion": VERSION, "protocolVersion": PROTOCOL, "agents": AGENTS}
+        if FEATURES:
+            data["features"] = FEATURES.split(",")
+        print(envelope("capabilities", data))
         return
     if options.get("--check"):
         unavailable = set(filter(None, os.environ.get("FAKE_HEADLESS_UNAVAILABLE", "").split(",")))
@@ -146,6 +170,8 @@ def main():
                 "auth": "subscription" if agent in {"claude", "codex"} else "unknown",
                 "version": os.environ.get("FAKE_HEADLESS_CLAUDE_VERSION", "2.1.300 (Claude Code)")
                 if agent == "claude"
+                else os.environ.get("FAKE_HEADLESS_OPENCODE_VERSION", "1.0.0")
+                if agent == "opencode"
                 else "1.0.0",
                 "model": "-",
                 "reasoningEffort": "-",
@@ -171,6 +197,8 @@ def main():
         fail("--allow none is supported only by claude and codex", 2, options)
     if allow == "none" and options.get("--docker"):
         fail("--allow none cannot be used with --docker or --modal", 2, options)
+    if ("--docker-arg" in options or "--docker-image" in options) and not options.get("--docker"):
+        fail("--docker-image, --docker-arg, and --docker-env require --docker", 2, options)
     if "--output-schema" in options:
         if agent not in {"claude", "codex"}:
             fail("--output-schema can only be used with one-shot claude or codex runs", 2, options)
@@ -209,6 +237,7 @@ def main():
                 json.dumps(
                     {
                         "argv": argv,
+                        "pid": os.getpid(),
                         "prompt_bytes": len(prompt.encode()),
                         "billing": billing,
                         "cwd": os.getcwd(),
@@ -221,6 +250,14 @@ def main():
                             for name in ("OPENCODE", "OPENCODE_SESSION_ID", "CLAUDECODE")
                             if name in os.environ
                         ),
+                        "env_names": sorted(os.environ),
+                        "home_files": sorted(
+                            str(p.relative_to(os.environ["HOME"]))
+                            for p in Path(os.environ["HOME"]).rglob("*")
+                            if p.is_file()
+                        )
+                        if os.environ.get("FAKE_HEADLESS_LIST_HOME") and "HOME" in os.environ
+                        else None,
                     }
                 )
                 + "\n"
@@ -236,9 +273,7 @@ def main():
         response = os.environ.get("FAKE_HEADLESS_RESPONSE")
         responses = os.environ.get("FAKE_HEADLESS_RESPONSES")
         if responses:
-            counter = Path(responses + ".n")
-            n = int(counter.read_text()) if counter.exists() else 0
-            counter.write_text(str(n + 1))
+            n = take(responses + ".n")
             answers = json.loads(Path(responses).read_text())
             message = answers[n % len(answers)]
         else:

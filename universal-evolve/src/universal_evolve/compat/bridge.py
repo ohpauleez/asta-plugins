@@ -54,6 +54,7 @@ def settings_from(export_dir: Path | None, overrides: dict) -> dict:
         "unknown_cost": "stop",
     }
     if export_dir and (export_dir / "export.json").is_file():
+        base["evaluation_usage"] = str(export_dir / "evaluation-usage.jsonl")
         manifest = loads((export_dir / "export.json").read_bytes())
         base.update(
             {k: v for k, v in manifest.get("proposer", {}).items() if v is not None}
@@ -126,6 +127,7 @@ class Bridge:
         )
         self.lock = threading.Lock()
         self.cost = 0.0
+        self.evaluation_cost = 0.0
         self.spending_stopped = None
         self.handled = set()
         self.stopping = threading.Event()
@@ -185,7 +187,38 @@ class Bridge:
             self.event("orphaned", task=task_id)
 
     def _spending_allowed(self) -> str | None:
+        path = Path(
+            self.settings.get(
+                "evaluation_usage", str(self.output.parent / "evaluation-usage.jsonl")
+            )
+        )
+        evaluation_records = []
+        if path.exists():
+            for line in path.read_text().splitlines():
+                try:
+                    evaluation_records.extend(loads(line)["usage"])
+                except (ValueError, KeyError, EvolveError):
+                    evaluation_records.append({"usage_status": "missing"})
         with self.lock:
+            self.evaluation_cost = sum(
+                r.get("cost") or 0
+                for r in evaluation_records
+                if r.get("cost_basis") in self.settings["cost_bases"]
+            )
+            limit = float(self.settings.get("cost_usd") or 0)
+            if (
+                limit > 0
+                and self.settings["unknown_cost"] == "stop"
+                and any(
+                    r.get("usage_status") == "missing"
+                    or r.get("usage_status") != "not_applicable"
+                    and r.get("cost") is None
+                    for r in evaluation_records
+                )
+            ):
+                self.spending_stopped = self.spending_stopped or "unknown_cost"
+            if limit > 0 and self.cost + self.evaluation_cost >= limit:
+                self.spending_stopped = self.spending_stopped or "cost_usd"
             return self.spending_stopped
 
     def _account(self, record: dict):
@@ -198,11 +231,15 @@ class Bridge:
                 self.cost += record["cost"]
             if (
                 limit > 0
-                and record["usage_status"] == "missing"
+                and (
+                    record["usage_status"] == "missing"
+                    or record["usage_status"] != "not_applicable"
+                    and record.get("cost") is None
+                )
                 and self.settings["unknown_cost"] == "stop"
             ):
                 self.spending_stopped = self.spending_stopped or "unknown_cost"
-            if limit > 0 and self.cost >= limit:
+            if limit > 0 and self.cost + self.evaluation_cost >= limit:
                 self.spending_stopped = self.spending_stopped or "cost_usd"
 
     def handle(self, path: Path):
@@ -259,7 +296,11 @@ class Bridge:
                     False,
                     None,
                     "",
-                    headless.headless_usage.normalize(None),
+                    {
+                        "schema": "universal-evolve/usage/1",
+                        "usage_status": "not_applicable",
+                        "raw": {"reason": "cost_limit_before_dispatch"},
+                    },
                     0.0,
                 )
             made = headless.run_cli(
@@ -357,7 +398,7 @@ class Bridge:
         shutil.rmtree(self.work, ignore_errors=True)
         summary = {
             "requests": answered,
-            "observed_cost": round(self.cost, 6),
+            "observed_cost": round(self.cost + self.evaluation_cost, 6),
             "spending_stopped": self.spending_stopped,
         }
         self.event("stopped", **summary)
@@ -371,6 +412,17 @@ def bridge_openevolve(
     if export_dir is None and (output.parent / "export.json").is_file():
         export_dir = output.parent
     settings = settings_from(export_dir, options.pop("overrides", {}))
+    if (
+        not check_only
+        and not float(settings.get("cost_usd") or 0) > 0
+        and not settings.get("no_cost_limit")
+    ):
+        # As for native `run` and both exports: spending needs a threshold or an opt-out.
+        raise EvolveError(
+            "cost_limit_required: set budget.cost_usd (--cost-usd N) "
+            "or pass --no-cost-limit",
+            7,
+        )
     work_root = (
         options.pop("work_root", None)
         or Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))

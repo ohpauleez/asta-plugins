@@ -106,7 +106,7 @@ count_installed_skills() {
 }
 
 fail=0
-for plugin in asta-tools asta-flows asta-assistant asta-dev; do
+for plugin in asta-tools asta-flows asta-assistant asta-dev asta-evolve; do
   expect="$(expected_count "$plugin")"
   got="$(count_installed_skills "$plugin")"
   if [ "$got" = "$expect" ]; then
