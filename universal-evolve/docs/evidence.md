@@ -120,13 +120,21 @@ fix has a regression test.
 
 ## Evidence collected
 
+**Revision 7, second batch (2026-12-14).** `strip-packing-75` is the fifth adoption task (Sol pilot π 0.45);
+`circle-packing-rect-32` stays as a smoke and comparison task. The prompt task gained a screening stage, two tasks
+gained behaviour fingerprints, the research trigger runs Asta literature searches, OpenEvolve's bridge cancels its
+calls on a stop, and campaigns run cells in parallel under per-model call slots. The feature-default experiment
+(plan §17.6) is designed and planned at about $96 and 4.8 hours for Sol, but not run. A `gpt-6-luna` calibration
+of every task cost $1.03. Known spend under the $30 authorization is $27.36 plus two calls of unknown cost. The
+engine suite passed 764 tests with 10 skips.
+
 **Revision 7 update (2026-12-13 and 14).** Plan revision 7, Appendix H, maps every finding of the development
 matrix and the calibration pilots to its resolution. Native packets now show the score, outcome and feedback of
 every candidate they show; on `k-module`, 5 replicates paired against a pre-fix control gained a median π of 0.5
 (90% interval [0.33, 1.0]). The development tasks were replaced by harder variants before any technique data.
 Calibration pilots (one replicate, 10 proposals) put four single-objective tasks in the band (π 0.2–0.8) after two
 re-tunes: the regression task is scored on a log scale, and the prompt task's messages are shuffled and doubled.
-`circle-packing-rect-32` saturates, and no larger size fixes it, so the fifth task is an open decision. The pilots
+`circle-packing-rect-32` saturates, and no larger size fixes it (resolved in the second batch). The pilots
 also found three classifier faults (an all-or-nothing answer contract, messages in label order, a trailing brace),
 all fixed. Known spend under the $30 authorization is $21.68 plus one killed call of unknown cost. The engine suite
 passed 624 tests with 10 skips. See [phase3.md](phase3.md).

@@ -1,0 +1,132 @@
+{
+  "schema": "universal-evolve/feature-design/1",
+  "pre_registered": "plan revision 7, section 17.6, before any technique data",
+  "proposals": 10,
+  "tasks": {
+    "adoption": [
+      "strip-packing-75",
+      "function-minimization-10d",
+      "symbolic-regression-extrapolation",
+      "prompt-classification-12",
+      "k-module-6x6"
+    ],
+    "multiobjective": [
+      "budgeted-minimization-10d",
+      "parsimonious-regression-extrapolation"
+    ],
+    "smoke": ["circle-packing-rect-32"]
+  },
+  "unsupported": {"shinkaevolve": ["prompt-classification-12"]},
+  "factorial": {
+    "fraction": "2^(8-4) resolution IV; E = BCD, F = ACD, G = ABC, H = ABD",
+    "letters": {
+      "A": "diverse-seeds",
+      "B": "immediate-repair",
+      "C": "periodic-notes",
+      "D": "explore",
+      "E": "exploit-preset",
+      "F": "behavior-dedup",
+      "G": "research-trigger",
+      "H": "promotion"
+    },
+    "implies": {"explore": "periodic-notes"}
+  },
+  "configurations": [
+    {"name": "cfg-tiers", "features": ["proposer-tiers"]},
+    {"name": "cfg-ensemble", "features": ["proposer-ensemble"]},
+    {"name": "cfg-ucb", "features": ["proposer-ensemble", "cost-aware-ucb"]},
+    {"name": "cfg-island-models", "features": ["proposer-ensemble", "island-models"]},
+    {"name": "cfg-map-elites", "features": ["map-elites-cells"]}
+  ],
+  "multiobjective": {"factors": ["pareto-selection", "front-inspirations-off"]},
+  "settings": {
+    "diverse-seeds": {"set": ["search.init.diverse_seeds=true"]},
+    "immediate-repair": {"set": ["search.repair.immediate=1"]},
+    "periodic-notes": {"set": ["search.notes.interval=4"]},
+    "explore": {"set": ["search.explore={after=3,rate=0.3}"]},
+    "exploit-preset": {"set": ["search.preset=\"exploit\""]},
+    "behavior-dedup": {
+      "set": ["search.dedup=\"behavior\""],
+      "applies_to": ["strip-packing-75", "symbolic-regression-extrapolation", "k-module-6x6"]
+    },
+    "research-trigger": {"set": ["search.research={after=3,max_steps=1}"]},
+    "promotion": {
+      "set_by_task": {
+        "prompt-classification-12": ["evaluate.promote={stage=\"main\",top_k=2}"]
+      },
+      "applies_to": ["prompt-classification-12"],
+      "rule": "efficiency",
+      "saves": "evaluator"
+    },
+    "proposer-tiers": {
+      "set": [
+        "proposer.tiers=[{name=\"cheap\",operators=[\"diff\",\"fix\"],model=\"github-copilot/gpt-6-luna\"}]"
+      ],
+      "rule": "configuration"
+    },
+    "proposer-ensemble": {
+      "set": [
+        "proposer.models=[{model=\"github-copilot/gpt-6.1-sol\",weight=2},{model=\"github-copilot/gpt-6-luna\",weight=1}]"
+      ],
+      "rule": "configuration"
+    },
+    "cost-aware-ucb": {"set": ["search.bandit=\"ucb\""], "rule": "configuration"},
+    "island-models": {"set": ["search.island_models=true"], "rule": "configuration"},
+    "map-elites-cells": {
+      "set_by_task": {
+        "function-minimization-10d": [
+          "search.archive={descriptors=[{metric=\"mean_calls\",lower=0,upper=200}],bins=4}"
+        ]
+      },
+      "applies_to": ["function-minimization-10d"],
+      "rule": "configuration"
+    },
+    "pareto-selection": {"set": ["search.selection=\"pareto\""], "rule": "multiobjective"},
+    "front-inspirations-off": {
+      "set": ["search.front_inspirations=false"],
+      "rule": "capability_off"
+    }
+  },
+  "rules": {
+    "level": 0.9,
+    "gain": 0.05,
+    "wins": 2,
+    "regression": 0.02,
+    "noninferiority": 0.05,
+    "valid_rate_drop": 0.05,
+    "effort_ratio": 1.25,
+    "saving": 0.15,
+    "hypervolume_gain": 0.02
+  },
+  "campaigns": {
+    "sol": {
+      "model": "github-copilot/gpt-6.1-sol",
+      "effort": "high",
+      "decides": true,
+      "baseline_replicates": 3,
+      "factorial_replicates": 1,
+      "configuration_replicates": 2,
+      "multiobjective_replicates": 3,
+      "engines": ["openevolve", "shinkaevolve"],
+      "engine_replicates": 3,
+      "cost_usd": 140,
+      "concurrency": 8,
+      "cell_cost_usd": 2.5,
+      "max_model_calls": {"default": 16, "github-copilot/gpt-6-luna": 32},
+      "order": "longest_first"
+    },
+    "luna": {
+      "model": "github-copilot/gpt-6-luna",
+      "effort": "high",
+      "decides": false,
+      "baseline_replicates": 5,
+      "engines": ["openevolve", "shinkaevolve"],
+      "engine_replicates": 5,
+      "cost_usd": 10,
+      "concurrency": 4,
+      "cell_cost_usd": 1,
+      "max_model_calls": {"default": 16},
+      "order": "longest_first"
+    }
+  }
+}

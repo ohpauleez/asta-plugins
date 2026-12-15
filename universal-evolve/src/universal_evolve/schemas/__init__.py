@@ -172,7 +172,8 @@ MODEL = obj(
         "effort": PROPOSER["properties"]["effort"],
         "weight": {**N, "exclusiveMinimum": 0},
     },
-    ["agent", "model"],
+    # The agent defaults to the base proposer's, as for tiers.
+    ["model"],
 )
 TIER = obj(
     {
@@ -218,7 +219,16 @@ SEARCH = obj(
         "front_inspirations": B,
         "front_capacity": {**POS, "maximum": 64},
         "selection": enum("scalar", "pareto"),
-        "research": obj({"after": POS}),
+        "research": obj(
+            {
+                "after": POS,
+                "max_steps": POS,
+                "command": ARGV,
+                "mode": enum("infer", "fast", "diligent"),
+                "timeout": DURATION,
+            },
+            ["after"],
+        ),
         "init": obj({"diverse_seeds": B, "count": {**POS, "maximum": 16}}),
         "repair": obj({"immediate": INTEGER, "tier": S}),
         "explore": obj(

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -115,6 +116,42 @@ def test_k_module_6x6_draws_a_valid_target_deterministically(tmp_path):
         assert drawn.setdefault(seed, value) == value
     assert len({json.dumps(v, sort_keys=True) for v in drawn.values()}) == 3
     assert math.prod(len(o) for o in problem.MODULES.values()) == 46656
+
+
+@pytest.mark.parametrize(
+    "name, path, rewrite",
+    [
+        (
+            "k-module-6x6",
+            "pipeline.py",
+            lambda text: text.replace(
+                "    return {",
+                "    chosen = {",
+            ).replace(
+                "    }\n    # EVOLVE-BLOCK-END",
+                "    }\n    return dict(chosen)\n    # EVOLVE-BLOCK-END",
+            ),
+        ),
+        (
+            "symbolic-regression-extrapolation",
+            "model.py",
+            lambda text: text.replace("return level + 0 * X", "return 0 * X + level"),
+        ),
+    ],
+)
+def test_functionally_identical_candidates_share_a_fingerprint(
+    tmp_path, interpreter, name, path, rewrite
+):
+    """For behaviour deduplication: the fingerprint follows outputs, not text."""
+    task = EXAMPLES / name
+    variant = tmp_path / "variant"
+    variant.mkdir()
+    (variant / path).write_text(rewrite((task / "seed" / path).read_text()))
+    assert (variant / path).read_text() != (task / "seed" / path).read_text()
+    seed = validation.eval_once(task, task / "seed", tmp_path / "out-seed")
+    other = validation.eval_once(task, variant, tmp_path / "out-variant")
+    assert other["outcome"] == "ranked", other["feedback"]
+    assert seed["fingerprint"] and seed["fingerprint"] == other["fingerprint"]
 
 
 def test_function_minimization_10d_transforms_keep_the_minimum_inside():
@@ -239,6 +276,113 @@ def test_regression_extrapolation_separates_generic_from_true_families(
     assert results["stretched"]["law-2"] > 0.2 and results["chirp"]["law-1"] > 1
 
 
+# strip-packing-75 (the adoption task) and strip-packing-50 (its first, smaller size)
+
+# Circles -> the seed's length (bottom-left greedy, largest first).
+STRIP_SEEDS = {50: 5.254487734589, 75: 7.769033792231}
+
+
+@pytest.mark.parametrize("count", sorted(STRIP_SEEDS))
+def test_strip_packing_radii_are_the_committed_draw(count):
+    task = EXAMPLES / f"strip-packing-{count}"
+    rng = random.Random(f"strip-packing/{count}")
+    drawn = [round(rng.uniform(0.05, 0.25), 3) for _ in range(count)]
+    for regime in ("eval", "final/eval"):
+        assert load(task / regime / "problem.py").RADII == drawn
+    # The exact verifier keeps its own copy, in thousandths.
+    exact = load(task / "final/eval/judge.py")
+    assert [Fraction(t, 1000) for t in exact.THOUSANDTHS] == [
+        Fraction(str(r)) for r in drawn
+    ]
+    assert 4 < max(drawn) / min(drawn) < 5
+    description = (task / "task.md").read_text()
+    for row in range(0, count, 10):
+        assert ", ".join(map(str, drawn[row : row + 10])) in description
+
+
+@pytest.mark.parametrize("count", sorted(STRIP_SEEDS))
+def test_strip_packing_reference_is_exact_and_below_the_seed(count):
+    task = EXAMPLES / f"strip-packing-{count}"
+    reference = json.loads((task / "reference.json").read_text())
+    assert reference["task"] == f"strip-packing-{count}"
+    assert reference["kind"] == "best-known"
+    assert reference["value"] == float(Fraction(reference["exact_length"]))
+    seed = reference["comparisons"]["seed_bottom_left_greedy"]
+    assert reference["value"] < seed == pytest.approx(STRIP_SEEDS[count])
+    assert f"{seed:.6f}" in (task / "task.md").read_text()
+    assert f"{reference['value']:.4f}" in (task / "task.md").read_text()
+    method = reference["method"]
+    assert set(method) >= {"multistart", "chains", "command", "versions"}
+    assert method["runtime_seconds"] > 0 and method["workers"] >= 1
+
+
+@pytest.mark.parametrize("count", sorted(STRIP_SEEDS))
+def test_strip_packing_fingerprint_follows_the_packing_not_the_text(tmp_path, count):
+    """Behaviour deduplication: equal packings share a fingerprint, whatever the code."""
+    task = EXAMPLES / f"strip-packing-{count}"
+    problem = load(task / "eval/problem.py")
+    text = (task / "seed/pack.py").read_text()
+    centres = load(task / "seed/pack.py", "seed").construct(problem.RADII)
+    # The first two circles of equal radius.
+    first = next(i for i, r in enumerate(problem.RADII) if problem.RADII.count(r) > 1)
+    second = problem.RADII.index(problem.RADII[first], first + 1)
+    swapped = list(centres)
+    swapped[first], swapped[second] = swapped[second], swapped[first]
+    variants = {
+        "seed": text,
+        # The same greedy, written differently.
+        "rewritten": text.replace(
+            "key=lambda k: -radii[k]", "key=lambda index: (-radii[index], index)"
+        ),
+        # The seed's packing as a table.
+        "table": f"def construct(radii):\n    return {centres!r}\n",
+        # Two circles of equal radius trade places: the same packing.
+        "swapped": f"def construct(radii):\n    return {swapped!r}\n",
+        # A mirror image is another packing of the same length.
+        "mirrored": f"def construct(radii):\n    return {[(x, 1 - y) for x, y in centres]!r}\n",
+    }
+    assert variants["rewritten"] != text
+    results = {}
+    for name, source in variants.items():
+        candidate = tmp_path / name
+        candidate.mkdir()
+        (candidate / "pack.py").write_text(source)
+        results[name] = validation.eval_once(task, candidate, tmp_path / f"out-{name}")
+        assert results[name]["outcome"] == "ranked", results[name]["feedback"]
+    fingerprints = {name: result["fingerprint"] for name, result in results.items()}
+    assert len(fingerprints["seed"]) == 32
+    assert (
+        fingerprints["seed"]
+        == fingerprints["rewritten"]
+        == fingerprints["table"]
+        == fingerprints["swapped"]
+        != fingerprints["mirrored"]
+    )
+    assert results["seed"]["score"] == pytest.approx(STRIP_SEEDS[count], abs=1e-9)
+    # Repeats agree: the seed is deterministic.
+    again = validation.eval_once(task, tmp_path / "seed", tmp_path / "out-again")
+    assert again["fingerprint"] == fingerprints["seed"]
+
+
+@pytest.mark.parametrize("count", sorted(STRIP_SEEDS))
+def test_strip_packing_products_fit_the_engine_limit(count):
+    """The judge's product holds every centre, within the engine's 4 KiB."""
+    task = EXAMPLES / f"strip-packing-{count}"
+    problem = load(task / "eval/problem.py")
+    scorer = load(task / "eval/judge.py", "judge")
+    centres = load(task / "seed/pack.py", "seed").construct(problem.RADII)
+    cases = problem.cases(0, "development")
+    # Far to the right, every coordinate needs all 17 significant digits.
+    for shift in (0.0, 123456.789012345):
+        moved = [[x + shift + 1e-13, y] for x, y in centres]
+        result = scorer.score(cases, [{"result": moved}])
+        assert result["valid"], result["feedback"]
+        (product,) = result["products"]
+        assert product["key"] == f"strip-packing/{count}"
+        assert len(product["data"]["centres"]) == count
+        assert len(json.dumps(product["data"]).encode()) < 4096
+
+
 # Multi-objective derivations
 
 
@@ -310,17 +454,19 @@ def test_parsimonious_regression_extrapolation_derivation(tmp_path, interpreter)
     )
     config = tomllib.loads((task / "evolve.toml").read_text())
     assert config["task"]["combine"] == "weighted"
-    assert [(o["name"], o.get("weight", 1)) for o in config["objectives"]] == [
-        ("nmse", 3),
-        ("n_params", 1),
-    ]
+    assert [
+        (o["name"], o.get("weight", 1), o["lower"], o["upper"])
+        for o in config["objectives"]
+    ] == [("log_nmse", 3, -4, 0), ("n_params", 1, 1, 12)]
     description = (task / "task.md").read_text()
     assert "an integer literal declared once" in description
     assert "never bound any other way" in description
-    assert "whole development range). Bounds [0, 1]" in description
+    assert "whole development range). Bounds [-4, 0]" in description
     result = validation.eval_once(task, task / "seed", tmp_path / "out")
     assert result["objectives"]["n_params"] == 1
-    assert result["objectives"]["nmse"] == pytest.approx(0.526, abs=0.01)
+    assert result["objectives"]["log_nmse"] == pytest.approx(
+        math.log10(0.526), abs=0.01
+    )
     candidate = tmp_path / "cheat"
     candidate.mkdir()
     (candidate / "model.py").write_text(
@@ -376,6 +522,7 @@ def test_prepare_phase3_builds_the_harder_suite(prepared):
     output, report, prepare = prepared
     development = [
         "circle-packing-rect-32",
+        "strip-packing-75",
         "function-minimization-10d",
         "symbolic-regression-extrapolation",
         "k-module-6x6",
@@ -389,6 +536,8 @@ def test_prepare_phase3_builds_the_harder_suite(prepared):
     assert sorted(report["development_tasks"]) == sorted(development)
     assert report["model_calls"] == 0 and report["data_prepared"] is True
     assert report["final_matrix_only"] == ["kernel-speed"]
+    # Above the calibration band: kept for smoke tests and comparison, not adoption.
+    assert report["smoke_tasks"] == ["circle-packing-rect-32"]
     for name in report["tasks"]:
         assert (output / name / "evolve.toml").is_file(), name
         assert not list((output / name).glob("**/__pycache__"))
@@ -403,6 +552,12 @@ def test_prepare_phase3_builds_the_harder_suite(prepared):
         "reference_source": packing["source"],
     }
     assert 4.1 < packing["value"] < 4.2
+    strip = json.loads((EXAMPLES / "strip-packing-75/reference.json").read_text())
+    assert references.pop("strip-packing-75") == {
+        "reference_fitness": -strip["value"],
+        "reference_kind": "best-known",
+        "reference_source": strip["source"] + " Fitness is minus the length.",
+    }
     regression = references.pop("symbolic-regression-extrapolation")
     assert regression["reference_kind"] == "best-known"
     assert regression["reference_fitness"] == pytest.approx(-math.log10(0.000255451))
@@ -462,6 +617,16 @@ def test_prompt_classification_12_is_disjoint_versioned_and_generic(prepared):
     # Development comes from train.csv; final starts with test.csv.
     assert all(r["text"].startswith("train.csv") for r in development)
     assert all(r["text"].startswith("test.csv") for r in final)
+    # A screening stage for promotion in development only.
+    assert config["evaluate"]["stages"] == ["quick", "main"]
+    assert config["evaluate"]["thresholds"] == {"quick": 0.5}
+    assert "stages" not in config["final"] and "thresholds" not in config["final"]
+    assert json.loads((task / "model.json").read_text())["screen"] == {
+        "stage": "quick",
+        "per_label": 5,
+    }
+    final_model = Path(config["final"]["dir"]) / "model.json"
+    assert "screen" not in json.loads(final_model.read_text())
     for directory in (task, Path(config["final"]["dir"])):
         model = json.loads((directory / "model.json").read_text())
         assert model["model"] == "github-copilot/gpt-6-luna" and model["effort"] == ""

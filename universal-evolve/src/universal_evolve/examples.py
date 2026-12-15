@@ -141,10 +141,10 @@ def score(cases, records):
         result['objectives'] = {'nmse': nmse, 'n_params': declared}
     return result
 """
-# The extrapolation task scores log10 of the NMSE; its objective stays the NMSE itself.
+# The extrapolation task scores log10 of the NMSE, and so does its objective: on a
+# linear scale every reasonable fit normalizes to almost 1 (plan §17.1).
 PARSIMONIOUS_LOG_JUDGE = PARSIMONIOUS_JUDGE.replace(
-    "    nmse = result.pop('score', None)\n",
-    "    result.pop('score', None)\n    nmse = result.get('metrics', {}).get('nmse')\n",
+    "{'nmse': nmse, 'n_params': declared}", "{'log_nmse': nmse, 'n_params': declared}"
 )
 CHEBYSHEV = (
     "Objectives, both minimized; the engine combines them by Chebyshev scalarization with equal "
@@ -160,13 +160,20 @@ CALLS = (
     "Each evaluation repeats this three times with new transforms; each objective is the mean "
     "over the repeats."
 )
-N_PARAMS_TERMS = (
-    "- `n_params` (weight 1): `N_PARAMS`. Bounds [1, 12]. One parameter fewer is worth as much "
-    "as about 0.03 less\n  `nmse`.\n\n"
+N_PARAMS_RULE = (
     "`N_PARAMS` must be declared exactly once, at the top level, as an integer literal (for "
     "example `N_PARAMS = 4`),\nand never bound any other way (no `+=`, second assignment, "
     "`global`, `globals()`, `setattr` or `exec`);\notherwise the candidate is invalid. The fit "
     "uses exactly that many parameters."
+)
+N_PARAMS_TERMS = (
+    "- `n_params` (weight 1): `N_PARAMS`. Bounds [1, 12]. One parameter fewer is worth as much "
+    "as about 0.03 less\n  `nmse`.\n\n" + N_PARAMS_RULE
+)
+N_PARAMS_LOG_TERMS = (
+    "- `n_params` (weight 1): `N_PARAMS`. Bounds [1, 12]. One parameter fewer is worth as much "
+    "as about 0.12 less\n  `log_nmse` (an NMSE about 1.3 times smaller).\n\n"
+    + N_PARAMS_RULE
 )
 DESCRIPTIONS = {
     "budgeted-minimization": (
@@ -191,9 +198,9 @@ DESCRIPTIONS = {
     ),
     "parsimonious-regression-extrapolation": (
         WEIGHTED
-        + "- `nmse` (weight 3): the mean over the two laws of the normalized MSE (the MSE divided by "
-        "the variance of y\n  over the law's whole development range). Bounds [0, 1].\n"
-        + N_PARAMS_TERMS
+        + "- `log_nmse` (weight 3): log10 of the mean over the two laws of the normalized MSE (the "
+        "MSE divided by the\n  variance of y over the law's whole development range). Bounds "
+        "[-4, 0]; the noise alone gives about -3.6.\n" + N_PARAMS_LOG_TERMS
     ),
 }
 # Budgeted derivations: kind -> (the source task's call cap, the derived cap).
@@ -285,12 +292,13 @@ def multiobjective(source, destination, kind):
         extension = "\n_original_score = score\ndef score(cases, records):\n    result = _original_score(cases, records)\n    regret = result.pop('score', None)\n    if result.get('valid'):\n        result['objectives'] = {'regret': regret, 'calls': result['metrics']['mean_calls']}\n    return result\n"
     else:
         config["task"]["combine"] = "weighted"
+        logarithmic = kind == "parsimonious-regression-extrapolation"
         config["objectives"] = [
             {
-                "name": "nmse",
+                "name": "log_nmse" if logarithmic else "nmse",
                 "direction": "minimize",
-                "lower": 0,
-                "upper": 1,
+                "lower": -4 if logarithmic else 0,
+                "upper": 0 if logarithmic else 1,
                 "weight": 3,
             },
             {"name": "n_params", "direction": "minimize", "lower": 1, "upper": 12},

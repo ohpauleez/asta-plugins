@@ -1,5 +1,6 @@
 """Trusted scoring: how many modules match the secret target, never which."""
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -31,4 +32,8 @@ def score(cases, records):
         "valid": True,
         "score": right / len(problem.MODULES),
         "feedback": f"{right} of {len(problem.MODULES)} modules are right.",
+        # The behaviour is the configuration itself, whatever code produced it.
+        "fingerprint": hashlib.sha256(
+            json.dumps(chosen, sort_keys=True).encode()
+        ).hexdigest()[:32],
     }

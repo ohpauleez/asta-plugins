@@ -11,6 +11,7 @@ a later ``run`` resumes those packets.
 """
 
 import base64
+import contextlib
 import fcntl
 import os
 import signal
@@ -21,9 +22,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import engine, techniques
+from . import engine, slots, techniques
 from .auxiliary import due as notes_due
-from .auxiliary import notes
+from .auxiliary import literature_check, notes, research
 from .config import normalize, work_root
 from .errors import EvolveError
 from .formats import (
@@ -37,7 +38,7 @@ from .formats import (
     timestamp,
     toml_dump,
 )
-from .projector import sync
+from .projector import research_due, sync
 from .proposers import headless
 from .recovery import kill_record, open_run, publication, recover
 from .store import maintenance, next_id, owner, process_start, usage, values
@@ -156,11 +157,36 @@ def configure(store, overrides, trust_local, binary, no_cost_limit=False):
             "profile": "cooperative",
         }
     warning = transport_warning(config, proposer)
+    warnings = [warning] if warning else []
+    research_settings = config["search"].get("research")
+    if research_settings and proposer["kind"] == "headless":
+        # Checked without searching: the command exists and, for Asta, is logged in.
+        literature = literature_check(research_settings)
+        if not literature["available"]:
+            raise EvolveError(
+                "literature_command_unavailable: " + research_settings["command"][0], 7
+            )
+        if literature["authenticated"] is False:
+            raise EvolveError(
+                "literature_command_not_authenticated: run `asta auth login`", 7
+            )
+        if literature["authenticated"] is None and literature.get("detail"):
+            warnings.append(
+                "could not confirm that the literature command is authenticated ("
+                + literature["detail"]
+                + "); a failed search is recorded as research_failed"
+            )
+        record = {**record, "research": literature}
+    elif research_settings:
+        warnings.append(
+            "search.research steps need a Headless proposer: this run only reports "
+            "research_due"
+        )
     record = {
         **record,
         "configured": timestamp(),
         "no_cost_limit": bool(no_cost_limit),
-        "warnings": [warning] if warning else [],
+        "warnings": warnings,
     }
     with store.tx("proposer_configured", {"preflight": record}) as state:
         engine.require_search(state, accepting=True)
@@ -286,6 +312,10 @@ def _stop_worker(process, registered, container, reason):
         process.wait(timeout=10)
 
 
+class _NoSlot(Exception):
+    """The attempt's call-slot wait was cancelled; no worker is started."""
+
+
 def physical_attempt(
     store, pid, config, trust_local, binary, cancel=None, workspace_override=None
 ):
@@ -329,21 +359,32 @@ def physical_attempt(
         "trust_local": trust_local,
         "container": container,
     }
-    start = time.monotonic()
     process, registered, reason, detail = None, None, None, ""
     sidecars = [folder / (aid + suffix) for suffix in (".prompt", ".stdout", ".stderr")]
+    # Take the model's call slot before the worker exists, so the wait is outside
+    # the attempt's deadline (timeout + KILL_MARGIN from ``start``). The worker is
+    # told the slot is held, so its run_cli or run_sdk does not take another.
+    slot = contextlib.ExitStack()
+    try:
+        slot.enter_context(slots.call_slot(config.get("model"), cancel=cancel))
+    except EvolveError as exc:
+        reason, detail = "cancelled", exc.reason + "\n"
+    start = time.monotonic()
     with (
+        slot,
         sidecars[1].open("w+b") as stdout,
         sidecars[2].open("w+b") as stderr,
     ):
         try:
+            if reason:
+                raise _NoSlot()
             process = subprocess.Popen(
                 [sys.executable, "-m", "universal_evolve.proposers.worker"],
                 stdin=subprocess.PIPE,
                 stdout=stdout,
                 stderr=stderr,
                 start_new_session=True,
-                env=headless.strip_harness(os.environ),
+                env=slots.held(headless.strip_harness(os.environ), config.get("model")),
             )
             registered = {
                 **owner(),
@@ -404,6 +445,8 @@ def physical_attempt(
                     reason = "output_too_large"
                     break
                 time.sleep(POLL)
+        except _NoSlot:
+            pass
         except OSError as exc:
             reason = "unavailable"
             detail = str(exc) + "\n"
@@ -434,7 +477,11 @@ def physical_attempt(
             "retryable": reason != "cancelled",
             "exit_code": process.returncode if process else None,
             "final_message": "",
-            "usage": {"schema": "universal-evolve/usage/1", "usage_status": "missing"},
+            # No worker started without a slot: nothing was called or spent.
+            "usage": {
+                "schema": "universal-evolve/usage/1",
+                "usage_status": "missing" if process else "not_applicable",
+            },
             "seconds": time.monotonic() - start,
             "stderr": detail[-4000:],
         }
@@ -559,13 +606,23 @@ def run(
                                 pending.pop(future)
                                 future.result()
                         state = store.read()
-                        # A due summary holds new packets until in-flight work drains.
+                        # A due summary or research step holds new packets until
+                        # in-flight work drains.
                         due = config["kind"] == "headless" and notes_due(state)
-                        if due and not pending:
-                            # A failed summary is recorded, never a runner failure;
-                            # an interrupt cancels it and is handled at the top.
+                        researching = (
+                            config["kind"] == "headless"
+                            and not due
+                            and research_due(state)
+                        )
+                        held = due or researching
+                        if held and not pending:
+                            # A failed summary or step is recorded, never a runner
+                            # failure; an interrupt cancels it and is handled at the top.
                             if not interrupted.is_set():
-                                notes(store, config, binary, interrupted)
+                                if due:
+                                    notes(store, config, binary, interrupted)
+                                else:
+                                    research(store, config, binary, interrupted)
                             continue
                         if (
                             state["run"]["status"] in {"stopped", "sealed", "failed"}
@@ -582,7 +639,7 @@ def run(
                             and p["id"] not in busy
                         ]
                         while (
-                            not due
+                            not held
                             and not interrupted.is_set()
                             and len(pending) < config["concurrency"]
                         ):

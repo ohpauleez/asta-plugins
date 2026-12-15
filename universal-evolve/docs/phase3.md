@@ -78,6 +78,49 @@ and the calibration pilots.
     rows.
   - Any task with `draw-target.py` gets a drawn target and contained evaluation.
 
+## Revision 7, second batch: the feature-default experiment
+
+- **`strip-packing-75`** (75 circles of fixed radii in the shortest strip of height 1) is the fifth adoption task.
+  `circle-packing-rect-32` stays unchanged as a smoke test and cross-engine comparison. `strip-packing-50` came
+  first and saturated with Sol (π 0.97); the proposer's own best program, used as the proxy, sized n = 75.
+- **Promotion and deduplication can be measured.** The prompt task screens on 60 messages before classifying all
+  240; `k-module-6x6` and the regression task report behaviour fingerprints. The derived parsimonious task scores
+  log10 of the NMSE.
+- **Research steps.** When progress stalls, an unattended `run` writes a literature query, runs Asta's literature
+  search (effort, never cost) and adds a cited note. `run` refuses a research arm unless `asta auth` is valid.
+- **Bridge hard stop.** OpenEvolve's bridge cancels its calls in flight on a stop, checks the watched process before
+  each dispatch, and `run.sh` stops it before `import`.
+- **Parallel campaigns.** Cells run in parallel under a cost admission rule; per-model call slots (a cross-process
+  semaphore) cover proposers, auxiliary calls, the bridge, the shim and evaluator model calls. Arms may name several
+  techniques, set switches per task and run a subset of tasks and replicates; `benchmark plan` estimates cost and
+  wall time from recorded campaigns.
+- **The experiment** (plan §17.6, `benchmarks/design.json`, `universal_evolve.design`): a 2^(8−4) resolution-IV
+  screen of the eight generic features, five configurations, a 2 × 2 multi-objective block, the engine comparison;
+  Sol decides, Luna is context. `benchmark design` and `benchmark decide` build the manifests and apply the rules.
+- **Fixes found on the way.** `proposer.models` entries needed an `agent` that arms may not set; tiers and models were
+  refused at `start`, before `run` makes the proposer Headless. Both would have failed every configuration arm.
+
+## Live evidence, revision 7, second batch (same $30 authorization)
+
+- **Parallel-call probe** ($0.08): bursts of 24 simultaneous Sol calls and 32 Luna calls all succeeded. The host's
+  free memory (2–4 GB; each call starts its own OpenCode server) limits cells at once, not the provider.
+- **Sol pilots:** `strip-packing-50` π 0.97 (OpenEvolve 0.84), above band; `strip-packing-75` π 0.45 (OpenEvolve
+  0.39), in band; the prompt task with its screening stage π 0.32, in band.
+- **Luna calibration** (all tasks, three arms, $1.03): core v0 from π 0.06 (regression) to 0.60 (k-module), at
+  $0.01–0.23 per cell; one failed classifier call has unknown cost.
+- **Plan for the experiment** (no spend): Sol 192 cells, about $96, 4.8 h at 8 cells at once; Luna 95 cells, about
+  $1, alongside. Features' own auxiliary calls may add about 10%.
+- **Spend.** Known spend under the $30 authorization is $27.36, plus two calls of unknown cost:
+
+  | Item | Cost |
+  |---|---:|
+  | Before this batch (below) | $21.680763 |
+  | Parallel-call probe | $0.079500 |
+  | `pilot-2-sol` (`strip-packing-50`) | $2.176323 |
+  | `pilot-2-luna` | $1.026825 + one call unknown |
+  | `repilot-3` (prompt task with the screening stage) | $0.470834 |
+  | `pilot-3-strip75` | $1.930748 |
+
 ## Live evidence, revision 7 (same $30 authorization)
 
 - **Packet fix check** (`k-module`, 5 replicates, the revision-6 targets): core v0's median π rose from 0 (a pre-fix
@@ -141,7 +184,7 @@ and the calibration pilots.
 
 ## Checks
 
-- Full engine suite: **624 passed, 10 skipped**, with 300 differential histories. The skips are four opt-in real
+- Full engine suite: **764 passed, 10 skipped**, with 300 differential histories. The skips are four opt-in real
   OpenCode v2 tests, plus Podman and contained-example runtime gates (three examples need SciPy or Rust in the
   contained runtime).
 - The four opt-in OpenCode v2 wrapper tests pass at zero spend (`UE_OPENCODE_V2_TESTS=1`).
@@ -150,9 +193,8 @@ and the calibration pilots.
 
 ## Not accepted
 
-- The fifth single-objective development task (plan §19): `circle-packing-rect-32` fails calibration.
-- Five-replicate technique ablations and adoption (3.4). They need the task decision and a new spend authorization.
-- Pareto selection under the multi-objective rule (3.5).
+- The feature-default experiment (plan §17.6): designed and planned, not run; it needs a new spend authorization.
+- Adoption decisions (3.4) and the Pareto-selection decision (3.5), from that experiment.
 - The locked final matrix (3.7).
 - Contained files-mode cells (no Docker daemon).
 - Hosted CI and release compatibility gates, and earlier Phase 2 live acceptance and containment debts.

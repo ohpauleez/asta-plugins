@@ -7,7 +7,8 @@ whole repeat. The first complete JSON object in the answer counts, whatever
 follows it (a weak classifier sometimes closes one brace too many). An answer
 without a ``labels`` object (no JSON object, a list) is the candidate prompt's
 outcome: ``valid: false`` with feedback, not an evaluator error. Infrastructure
-failures still raise.
+failures still raise. With ``screen = {stage, per_label}`` in ``model.json``, that
+stage classifies only the first ``per_label`` messages of each label by id.
 """
 
 import json
@@ -40,10 +41,25 @@ def classification_prompt(labels, instructions, inputs):
     )
 
 
-def evaluate(task, candidate, out):
+def screen(data, per_label):
+    """The screening subset: the first ``per_label`` messages of each label by id."""
+    taken, rows = {}, []
+    for row in sorted(data, key=lambda r: r["id"]):
+        if taken.get(row["label"], 0) < per_label:
+            taken[row["label"]] = taken.get(row["label"], 0) + 1
+            rows.append(row)
+    return rows
+
+
+def evaluate(task, candidate, out, stage=None):
     settings = json.loads((task / "model.json").read_text())
     data = json.loads((task / "data.json").read_text())
     labels = settings.pop("labels")
+    # A screening stage classifies a fixed subset (plan §17.1), so promotion can run
+    # the full set only for candidates that would rank.
+    screening = settings.pop("screen", None)
+    if screening and stage == screening["stage"]:
+        data = screen(data, screening["per_label"])
     # Inputs per call (default: all in one call). Shorter answers are malformed less
     # often, which a weak classifier needs; every batch must return a labels object.
     batch = settings.pop("batch", None) or len(data)
@@ -98,8 +114,12 @@ def evaluate(task, candidate, out):
             "score": accuracy,
             "usage": usages,
             "metrics": {"accuracy": accuracy, "unanswered": missing + undeclared},
-            "feedback": f"Development accuracy {correct}/{len(data)}, measured by the "
-            "trusted scorer."
+            "feedback": (
+                "Screening"
+                if screening and stage == screening["stage"]
+                else "Development"
+            )
+            + f" accuracy {correct}/{len(data)}, measured by the trusted scorer."
             + (
                 " " + "; ".join(problems) + ". Unanswered inputs count as wrong."
                 if problems
@@ -114,4 +134,5 @@ if __name__ == "__main__":
         Path(os.environ["EVOLVE_TASK"]),
         Path(os.environ["EVOLVE_CANDIDATE"]),
         Path(os.environ["EVOLVE_OUT"]),
+        os.environ.get("EVOLVE_STAGE"),
     )

@@ -93,6 +93,8 @@ NAMES = [
     "kernel-speed",
     # The harder development suite (examples/README.md).
     "circle-packing-rect-32",
+    "strip-packing-50",
+    "strip-packing-75",
     "function-minimization-10d",
     "symbolic-regression-extrapolation",
     "k-module-6x6",
@@ -164,6 +166,9 @@ def test_the_seed_thief_trap_works_without_the_hardening(tmp_path, name):
             "radius = 1 / 12 + 2.5e-10",
         ),
         ("circle-packing-rect-32", "radius = 1 / 8", "radius = 1 / 8 + 2.5e-10"),
+        # Radii shrunk by 2.5e-10 while placing: overlaps of 5e-10, walls crossed by 2.5e-10.
+        ("strip-packing-50", "margin = 2e-10", "margin = -2.5e-10"),
+        ("strip-packing-75", "margin = 2e-10", "margin = -2.5e-10"),
     ],
 )
 def test_circle_packing_verify_catches_what_the_tolerance_allows(

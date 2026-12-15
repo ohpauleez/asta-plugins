@@ -266,7 +266,7 @@ exit "$import_code"
         "Shinka's native cost cap is not mapped; the shim enforces budget.cost_usd and records provenance in a sidecar.",
         "A call the shim cancels or times out has missing usage, which stops later calls under unknown_cost = stop.",
         "The pinned Shinka CLI exposes no RNG seed; rng_seed is not preserved.",
-        "Native notes, injections, fronts, Pareto selection, products and island decisions are not exported.",
+        "Native notes, research steps, injections, fronts, Pareto selection, products and island decisions are not exported.",
     ]
     if pass_env:
         fidelity.append(

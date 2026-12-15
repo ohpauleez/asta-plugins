@@ -391,6 +391,13 @@ def test_interrupted_cell_is_measured_even_after_unknown_usage(
         ("search.init.diverse_seeds=true", True),
         ('search.selection="pareto"', True),
         ("search.archive.bins=4", True),
+        ("search.research.after=3", True),
+        ("search.research.max_steps=1", True),
+        ('search.research.mode="fast"', True),
+        ('search.research.timeout="5m"', True),
+        ('search.research.command=["asta"]', True),
+        ("search.research={after=3,max_steps=1}", True),
+        ("search.researcher=1", False),
         ('proposer.model="other"', False),
         ('proposer.models=[{model="a",agent="claude"}]', False),
         ('proposer.tiers=[{name="x",headless="/bin/x"}]', False),
@@ -892,6 +899,39 @@ def test_classification_in_batches_scores_each_batch_by_its_own_ids(
     )
     assert result["valid"] and result["score"] == 1 and len(result["usage"]) == 2
     assert "2 labels named an id that is not an input" in result["feedback"]
+
+
+def test_the_screening_stage_classifies_a_fixed_subset(tmp_path, monkeypatch):
+    task, candidate, out = (tmp_path / n for n in ("task", "candidate", "out"))
+    for directory in (task, candidate, out):
+        directory.mkdir()
+    rows = [
+        {"id": i, "text": f"text {i}", "label": label}
+        for i, label in (("4", "a"), ("1", "a"), ("3", "b"), ("2", "b"))
+    ]
+    (task / "data.json").write_text(json.dumps(rows))
+    (task / "model.json").write_text(
+        json.dumps(
+            {
+                **settings(work_root=str(tmp_path / "w")),
+                "labels": ["a", "b"],
+                "prompt_sha256": judge.template_sha256(classification.PROMPT),
+                "screen": {"stage": "quick", "per_label": 1},
+            }
+        )
+    )
+    (candidate / "prompt.md").write_text("Classify.")
+    (tmp_path / "answer").write_text('{"labels": {"1": "a", "2": "a"}}')
+    monkeypatch.setenv("FAKE_HEADLESS_RESPONSE", str(tmp_path / "answer"))
+    classification.evaluate(task, candidate, out, "quick")
+    result = loads((out / "result.json").read_bytes())
+    # The first message of each label by id: "1" (a) and "2" (b).
+    assert result["score"] == 0.5 and result["feedback"].startswith(
+        "Screening accuracy 1/2"
+    )
+    classification.evaluate(task, candidate, out, "main")
+    result = loads((out / "result.json").read_bytes())
+    assert result["score"] == 0.25 and result["feedback"].startswith("Development")
 
 
 def test_fenced_classification_answer_is_scored(tmp_path, monkeypatch):

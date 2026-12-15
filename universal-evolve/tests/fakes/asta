@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""A fake ``asta`` for tests: no network, no login and nothing is billed.
+
+``asta literature find QUERY -o FILE [--mode M] [--timeout S]`` writes results in
+the shape of the real command (``asta.literature.models.LiteratureSearchResult``):
+``{"query": ..., "results": [Paper, ...], "thread_id": null, "narrative": null}``.
+``asta auth status`` prints what the real command prints, and always exits 0.
+
+Behaviour comes from the environment:
+
+- ``FAKE_ASTA_MODE``: results (default), empty, fail, hang, garbage;
+- ``FAKE_ASTA_AUTH``: authenticated (default) or unauthenticated;
+- ``FAKE_ASTA_LOG``: a file that gets one JSON line per invocation.
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+PAPERS = [
+    {
+        "corpusId": 1001,
+        "title": "Fast elementwise squaring of numeric sequences",
+        "abstract": "We show that a list comprehension squares each element exactly.",
+        "year": 2021,
+        "authors": [
+            {"name": "Ada Lovelace", "authorId": "1"},
+            {"name": "Alan Turing", "authorId": "2"},
+            {"name": "Grace Hopper", "authorId": "3"},
+            {"name": "Edsger Dijkstra", "authorId": "4"},
+        ],
+        "venue": "Journal of Squares",
+        "journal": None,
+        "url": "https://www.semanticscholar.org/paper/1001",
+        "publicationDate": "2021-01-01",
+        "citationCount": 12,
+        "categories": [],
+        "relevanceScore": 0.9,
+        "relevanceJudgement": {
+            "relevance": 3,
+            "relevanceSummary": "Directly about squaring sequences.",
+            "relevanceCriteriaJudgements": [],
+        },
+        "snippets": [],
+        "citationContexts": [],
+        "legalToShow": True,
+        "numOfOmittedCitationContextsDueLegal": 0,
+    },
+    {
+        "corpusId": 1002,
+        "title": "Polynomial maps and their evaluation",
+        "abstract": None,
+        "year": None,
+        "authors": [],
+        "venue": None,
+        "journal": None,
+        "url": None,
+        "publicationDate": None,
+        "citationCount": None,
+        "categories": [],
+        "relevanceScore": 0.5,
+        "relevanceJudgement": None,
+        "snippets": [{"text": "Evaluating x*x costs one multiplication.", "sectionTitle": None, "sentenceIds": []}],
+        "citationContexts": [],
+        "legalToShow": True,
+        "numOfOmittedCitationContextsDueLegal": 0,
+    },
+]
+
+
+def main():
+    argv = sys.argv[1:]
+    log = os.environ.get("FAKE_ASTA_LOG")
+    if log:
+        with open(log, "a") as stream:
+            stream.write(json.dumps({"argv": argv, "pid": os.getpid()}) + "\n")
+    if argv[:2] == ["auth", "status"]:
+        if os.environ.get("FAKE_ASTA_AUTH", "authenticated") == "authenticated":
+            print("Authentication Status\nStatus  ✅ Authenticated\nEmail  someone@example.org")
+        else:
+            print("❌ Not authenticated\n   Run asta auth login to authenticate")
+        return 0
+    if argv[:2] != ["literature", "find"] or "-o" not in argv:
+        print("Usage: asta literature find QUERY -o FILE", file=sys.stderr)
+        return 2
+    query, output = argv[2], Path(argv[argv.index("-o") + 1])
+    mode = os.environ.get("FAKE_ASTA_MODE", "results")
+    if mode == "hang":
+        time.sleep(3600)
+    if mode == "fail":
+        print("Error: the paper finder is unavailable", file=sys.stderr)
+        return 1
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if mode == "garbage":
+        output.write_text("{not json")
+    else:
+        results = [] if mode == "empty" else PAPERS
+        output.write_text(
+            json.dumps({"query": query, "results": results, "thread_id": None, "narrative": None}, indent=2)
+        )
+    print(f"Results saved to: {output}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

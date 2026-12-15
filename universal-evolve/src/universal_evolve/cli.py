@@ -703,9 +703,99 @@ def benchmark():
 @click.option("--out", type=click.Path(path_type=Path), required=True)
 @click.option("--allow-final", is_flag=True)
 def benchmark_run(manifest, out, allow_final):
-    from .benchmark import run
+    from .benchmark import manifest as read_manifest
+    from .benchmark import manifest_warnings, run
 
+    for warning in manifest_warnings(read_manifest(manifest)):
+        click.echo("Warning: " + warning, err=True)
     emit(run(manifest, out, allow_final=allow_final))
+
+
+@benchmark.command("plan")
+@click.argument("manifest", type=click.Path(path_type=Path, exists=True))
+@click.option(
+    "--estimates",
+    type=click.Path(path_type=Path, exists=True),
+    help="Estimates file (default: the manifest's `estimates`).",
+)
+def benchmark_plan(manifest, estimates):
+    """List the cells and estimate cost and wall time. No model calls."""
+    from .benchmark import plan
+
+    emit(plan(manifest, estimates))
+
+
+@benchmark.command("estimates")
+@click.argument(
+    "matrices", nargs=-1, required=True, type=click.Path(path_type=Path, exists=True)
+)
+@click.option(
+    "--manifest",
+    "manifests",
+    multiple=True,
+    type=click.Path(path_type=Path, exists=True),
+    help="A matrix's manifest, matched by SHA-256 (arm kinds and model).",
+)
+@click.option("--out", type=click.Path(path_type=Path), help="Also write the file.")
+def benchmark_estimates(matrices, manifests, out):
+    """Derive per-task cost, time and call-time estimates from recorded matrices."""
+    from .benchmark import derive_estimates
+    from .formats import atomic_write
+
+    value = derive_estimates(matrices, manifests)
+    if out:
+        atomic_write(out, dumps(value) + "\n")
+    emit(value)
+
+
+@benchmark.command("design")
+@click.argument("spec", type=click.Path(path_type=Path, exists=True))
+@click.option("--campaign", required=True, help="A campaign of the design (model).")
+@click.option(
+    "--base",
+    type=click.Path(path_type=Path, exists=True),
+    required=True,
+    help="A manifest supplying tasks, Headless, work root and authorization.",
+)
+@click.option("--out", type=click.Path(path_type=Path), required=True)
+def benchmark_design(spec, campaign, base, out):
+    """Write one campaign's manifest from the pre-registered design (§17.6)."""
+    from .design import manifest as design_manifest
+    from .formats import atomic_write
+
+    value = design_manifest(
+        loads(spec.read_bytes()), campaign, loads(base.read_bytes())
+    )
+    atomic_write(out, dumps(value) + "\n")
+    emit({"manifest": str(out), "arms": len(value["arms"])})
+
+
+@benchmark.command("decide")
+@click.argument("matrix", type=click.Path(path_type=Path, exists=True))
+@click.option("--spec", type=click.Path(path_type=Path, exists=True), required=True)
+@click.option(
+    "--manifest",
+    "manifest_path",
+    type=click.Path(path_type=Path, exists=True),
+    required=True,
+    help="The campaign's manifest: its arms define the planned cells.",
+)
+def benchmark_decide(matrix, spec, manifest_path):
+    """Apply the §17.6 rules to the deciding campaign's records."""
+    from .design import analyse, planned_cells
+
+    recorded = loads(matrix.read_bytes())
+    arms = loads(manifest_path.read_bytes())["arms"]
+    replicates = loads(manifest_path.read_bytes())["replicates"]
+    tasks = [t["name"] for t in loads(manifest_path.read_bytes())["tasks"]]
+    for arm in arms:
+        arm.setdefault("tasks", tasks)
+        arm.setdefault("replicates", replicates)
+    emit(
+        analyse(
+            recorded["results"], loads(spec.read_bytes()), planned=planned_cells(arms)
+        )
+    )
 
 
 @benchmark.command("adopt")
@@ -726,13 +816,15 @@ def benchmark_adopt(matrix, baseline, technique, multiobjective, capability_defa
     """Apply the §17.4 rule to the pre-registered development tasks only."""
     from .benchmark import adoption
 
+    recorded = loads(matrix.read_bytes())
     emit(
         adoption(
-            loads(matrix.read_bytes())["results"],
+            recorded["results"],
             baseline,
             technique,
             multiobjective=multiobjective,
             capability_default=capability_default,
+            design=recorded.get("design"),
         )
     )
 
@@ -998,29 +1090,42 @@ def bridge_openevolve_command(
 
 
 @cli.command()
-def doctor():
+@click.option(
+    "--task",
+    type=click.Path(path_type=Path, exists=True),
+    help="Also check what this task needs: the literature command of search.research",
+)
+def doctor(task):
     """Report availability, not untested containment guarantees."""
-    emit(
-        {
-            "schema": "universal-evolve/doctor/1",
-            "version": __version__,
-            "platform": platform.platform(),
-            "python": platform.python_version(),
-            "runtimes": {
-                name: shutil.which(name)
-                for name in ("bwrap", "podman", "docker", "systemd-run")
-            },
-            "preferred_runtime_order": ["bwrap", "podman", "docker"],
-            "headless": shutil.which("headless"),
-            "openevolve": {
-                "run": shutil.which("openevolve-run"),
-                "pinned_commit": "e833158b1732a8cbad19eb1893212495ef9ff194",
-            },
-            "phase": 2,
-            "filesystem_assumptions": "local POSIX; not NFS/SMB/9p",
-            "notice": "An executable path does not prove its runtime works; start performs a preflight.",
-        }
-    )
+    result = {
+        "schema": "universal-evolve/doctor/1",
+        "version": __version__,
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "runtimes": {
+            name: shutil.which(name)
+            for name in ("bwrap", "podman", "docker", "systemd-run")
+        },
+        "preferred_runtime_order": ["bwrap", "podman", "docker"],
+        "headless": shutil.which("headless"),
+        # search.research's default literature command.
+        "asta": shutil.which("asta"),
+        "openevolve": {
+            "run": shutil.which("openevolve-run"),
+            "pinned_commit": "e833158b1732a8cbad19eb1893212495ef9ff194",
+        },
+        "phase": 2,
+        "filesystem_assumptions": "local POSIX; not NFS/SMB/9p",
+        "notice": "An executable path does not prove its runtime works; start performs a preflight.",
+    }
+    if task:
+        from .auxiliary import literature_check
+        from .config import load
+
+        research = load(task)[1]["search"].get("research")
+        # Availability and login only: no search is made.
+        result["research"] = literature_check(research) if research else None
+    emit(result)
 
 
 def main():

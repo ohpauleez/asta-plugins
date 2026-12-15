@@ -1,0 +1,74 @@
+{
+  "task": "strip-packing-50",
+  "value": 5.075830343988,
+  "exact_length": "1268957585997/250000000000",
+  "kind": "best-known",
+  "source": "examples/strip-packing-50/reference.py, an offline deterministic search without models: 600 seeded bottom-left multistarts (numpy seeds 0-599, 300 local-search steps each), then 40 chains of 10,000 steps (seeds 1000000-1000039) from the 40 best distinct starts. A step either squeezes the strip to a shorter fixed length (L-BFGS-B on the overlap energy, after a swap, a move or a jiggle) or hops (swap, re-insert, shake), and is followed by an SLSQP compaction; every optimizer used radii enlarged by 1e-10, so no radius needs shrinking. The best packing, with centres rounded to the 1e-12 grid, has length 5.075830343988, verified exactly by final/eval/judge.py (57 min on 20 workers). The best chain is 0.017 shorter than the next, so optimality is not proven. The radii were drawn for this task, so the value is not published.",
+  "float_value": 5.075830343987858,
+  "radii": "random.Random(\"strip-packing/50\"), 50 draws of uniform(0.05, 0.25), each rounded to 3 decimals (eval/problem.py)",
+  "method": {
+    "multistart": {
+      "starts": 600,
+      "steps_each": 300,
+      "seeds": "numpy default_rng(s), s = 0..599",
+      "start": "bottom-left greedy over the radii in decreasing order, each key multiplied by exp(N(0, sigma)), sigma 0.05, 0.15 or 0.3 by s mod 3 (start 0: the exact order), then an SLSQP compaction",
+      "best": 5.139146622011582,
+      "best_seed": 336,
+      "median": 5.303794624046869,
+      "seconds": 1217.2
+    },
+    "chains": {
+      "chains": 40,
+      "steps": 10000,
+      "seeds": "numpy default_rng(1000000 + chain)",
+      "steps_kind": "two in three squeeze the strip by an adaptive fraction (0.0001-0.02) at a fixed length; every third is a hop: swap two circles of different radii, re-insert one to three circles (the rightmost or random ones) bottom-left, or shake and squeeze by 3%; a step is kept only if the packing gets shorter",
+      "best_chain": 0,
+      "best_chain_start_seed": 336,
+      "chain_values": [
+        5.075830344,
+        5.092827703,
+        5.099087667,
+        5.100477317,
+        5.108343727,
+        5.109236341,
+        5.11010789,
+        5.111010373,
+        5.111635308,
+        5.111987506
+      ],
+      "seconds": 2194.1
+    },
+    "command": "python3 reference.py --starts 600 --start-steps 300 --chains 40 --steps 10000 --workers 20 --out <file>",
+    "versions": {
+      "numpy": "2.3.5",
+      "scipy": "1.16.3",
+      "python": "3.12"
+    },
+    "runtime_seconds": 3411.3,
+    "workers": 20
+  },
+  "comparisons": {
+    "seed_bottom_left_greedy": 5.254487734589,
+    "one_compaction_from_seed": 5.2437295271277735,
+    "penalty_relaxation_and_compaction_from_seed": 5.242741533649226,
+    "one_local_optimization_from_a_random_start": {
+      "starts": 50,
+      "median": 5.637393155687945,
+      "best": 5.518770725834254
+    },
+    "llm_proxy_50s": {
+      "iterated_local_search": {
+        "runs": 9,
+        "median": 5.190832297474025,
+        "best": 5.133385921864092,
+        "worst": 5.212955628011224
+      },
+      "fixed_length_squeeze": {
+        "runs": 9,
+        "median": 5.159602692489282,
+        "best": 5.134274719506638,
+        "worst": 5.183768975534626
+      }
+    }
+  }
+}

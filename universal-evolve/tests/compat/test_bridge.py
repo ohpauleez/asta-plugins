@@ -2,7 +2,9 @@
 
 import json
 import os
+import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -100,6 +102,7 @@ def test_a_late_queue_is_answered_and_the_bridge_goes_idle(tmp_path, monkeypatch
     assert not thread.is_alive() and result["requests"] == 1
     kinds = [e["event"] for e in events(tmp_path / "out")]
     assert kinds == ["started", "answered", "idle", "stopped"]
+    assert events(tmp_path / "out")[-1]["reason"] == result["reason"] == "idle"
     rows = (tmp_path / "out/bridge-usage.jsonl").read_text().splitlines()
     row = json.loads(rows[0])
     assert row["kind"] == "auxiliary" and row["usage"]["usage_status"] == "reported"
@@ -199,10 +202,166 @@ def test_the_bridge_exits_with_the_watched_process(tmp_path):
         idle="10m",
         poll=0.05,
     )
-    thread, _ = start(bridge)
+    thread, result = start(bridge)
     watched.wait()
     thread.join(timeout=10)
     assert not thread.is_alive()
+    assert result["reason"] == "watched_process_exited"
+
+
+# A stop dispatches nothing more and cancels the calls in flight (plan §10.3).
+
+
+def invocations(log: Path) -> list[dict]:
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def wait_for(condition, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return
+        time.sleep(0.05)
+    raise AssertionError("condition not met")
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def assert_cancelled_first_only(output: Path, log: Path, reason: str):
+    """The call in flight was killed and recorded; the queued one never ran."""
+    calls = invocations(log)
+    assert len(calls) == 1 and not alive(calls[0]["pid"])
+    rows = [
+        json.loads(line)
+        for line in (output / "bridge-usage.jsonl").read_text().splitlines()
+    ]
+    assert [(r["task"], r["outcome"]) for r in rows] == [("first", "cancelled")]
+    # Killed before Headless reported usage: unknown, never zero.
+    assert rows[0]["usage"]["usage_status"] == "missing"
+    assert rows[0]["usage"]["cost"] is None
+    assert not list((output / "manual_tasks_queue").glob("*.answer.json"))
+    seen = events(output)
+    (cancelled,) = [e for e in seen if e["event"] == "cancelled"]
+    assert cancelled["task"] == "first" and cancelled["attempts"] == 1
+    assert seen[-1]["event"] == "stopped" and seen[-1]["reason"] == reason
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+def test_a_signal_cancels_the_call_in_flight_promptly(tmp_path, sig):
+    from universal_evolve.proposers.headless import TERM_GRACE
+
+    log, output = tmp_path / "headless.log", tmp_path / "out"
+    queue = output / "manual_tasks_queue"
+    env = {
+        **os.environ,
+        "FAKE_HEADLESS_MODE": "hang",
+        "FAKE_HEADLESS_LOG": str(log),
+        "XDG_CACHE_HOME": str(tmp_path / "cache"),
+    }
+    bridge = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "universal_evolve.cli",
+            "bridge",
+            "openevolve",
+            str(output),
+            "--headless",
+            str(FAKE),
+            "--work-root",
+            str(tmp_path / "work"),
+            "--concurrency",
+            "1",
+            "--idle",
+            "10m",
+            "--no-cost-limit",
+        ],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        task(queue, "first")
+        wait_for(lambda: invocations(log))
+        task(queue, "second", user="Another")
+        time.sleep(0.5)  # submitted, waiting for the only worker
+        signalled = time.monotonic()
+        bridge.send_signal(sig)
+        stdout, stderr = bridge.communicate(timeout=30)
+        assert time.monotonic() - signalled < TERM_GRACE + 5, stderr
+    finally:
+        if bridge.poll() is None:
+            bridge.kill()
+    assert bridge.returncode == 0, stderr
+    assert json.loads(stdout.splitlines()[-1])["reason"] == "signal"
+    assert_cancelled_first_only(output, log, "signal")
+
+
+def test_the_watched_process_exiting_cancels_the_call_in_flight(tmp_path, monkeypatch):
+    from universal_evolve.proposers.headless import TERM_GRACE
+
+    log = tmp_path / "headless.log"
+    monkeypatch.setenv("FAKE_HEADLESS_MODE", "hang")
+    monkeypatch.setenv("FAKE_HEADLESS_LOG", str(log))
+    watched = subprocess.Popen(["sleep", "60"])
+    bridge = Bridge(
+        tmp_path / "out",
+        settings_from(None, {"concurrency": 1}),
+        binary=str(FAKE),
+        work_root=tmp_path / "work",
+        pid=watched.pid,
+        idle="10m",
+        poll=0.05,
+    )
+    thread, result = start(bridge)
+    queue = tmp_path / "out/manual_tasks_queue"
+    try:
+        task(queue, "first")
+        wait_for(lambda: invocations(log))
+        task(queue, "second", user="Another")
+        time.sleep(0.5)
+        # Not reaped yet, as when OpenEvolve's parent has not waited for it.
+        watched.kill()
+        exited = time.monotonic()
+        thread.join(timeout=30)
+        assert not thread.is_alive()
+        assert time.monotonic() - exited < TERM_GRACE + 5
+    finally:
+        bridge.stop("test")
+        watched.wait()
+    assert result["reason"] == "watched_process_exited"
+    assert_cancelled_first_only(tmp_path / "out", log, "watched_process_exited")
+
+
+def test_nothing_queued_is_dispatched_once_the_watched_process_is_gone(
+    tmp_path, monkeypatch
+):
+    log = tmp_path / "headless.log"
+    monkeypatch.setenv("FAKE_HEADLESS_LOG", str(log))
+    watched = subprocess.Popen(["true"])
+    watched.wait()
+    task(tmp_path / "out/manual_tasks_queue", "queued")
+    bridge = Bridge(
+        tmp_path / "out",
+        settings_from(None, {}),
+        binary=str(FAKE),
+        work_root=tmp_path / "work",
+        pid=watched.pid,
+        idle="10m",
+        poll=0.05,
+    )
+    assert bridge.run()["reason"] == "watched_process_exited"
+    assert not invocations(log)
+    assert not (tmp_path / "out/bridge-usage.jsonl").exists()
 
 
 def test_spending_needs_a_threshold_or_an_explicit_opt_out(tmp_path):

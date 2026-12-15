@@ -37,6 +37,8 @@ LABELS = [
 ]
 # 20 per intent (240): with 10, the same prompt measured 0.897 and 0.925 in two runs.
 DEVELOPMENT_PER_LABEL, FINAL_PER_LABEL = 20, 17
+# The development screening stage: 5 messages per intent (60), passed at accuracy 0.5.
+SCREEN = {"stage": "quick", "per_label": 5, "threshold": 0.5}
 CLASSIFICATION = "prompt-classification-12"
 DATASET_VERSION = "banking77-" + PIN[:12] + "-twelve-intents-v3"
 # The classifier is a cheaper, weaker model than the proposer, so the prompt matters.
@@ -45,11 +47,16 @@ CLASSIFIER_MODEL = "github-copilot/gpt-6-luna"
 # locked final matrix only.
 COPIED = [
     "circle-packing-rect-32",
+    "strip-packing-75",
     "function-minimization-10d",
     "symbolic-regression-extrapolation",
     "k-module-6x6",
     "kernel-speed",
 ]
+# Above the calibration band (one local optimization already gains most of the way):
+# kept as a smoke test and for comparison across engines, never for adoption;
+# strip-packing-75 takes its place (examples/README.md).
+SMOKE = ["circle-packing-rect-32"]
 DERIVED = {
     "budgeted-minimization-10d": "function-minimization-10d",
     "parsimonious-regression-extrapolation": "symbolic-regression-extrapolation",
@@ -207,6 +214,13 @@ def references(examples, built):
             "reference_source": packing["source"],
         }
     }
+    # The length L is minimized, so its fitness is -L.
+    strip = json.loads((examples / "strip-packing-75/reference.json").read_bytes())
+    table["strip-packing-75"] = {
+        "reference_fitness": -strip["value"],
+        "reference_kind": strip["kind"],
+        "reference_source": strip["source"] + " Fitness is minus the length.",
+    }
     # The score is log10 of the NMSE, so zero error is minus infinity: the reference
     # is the generating laws themselves, with their true parameters (plan §17.1).
     table["symbolic-regression-extrapolation"] = {
@@ -339,7 +353,10 @@ def score(cases, records):
             + "".join(f"- `{label}`\n" for label in LABELS)
             + "\nThe evaluator shows the model these label names, the instructions and the messages "
             "(never their labels), and asks for one label per message, keyed by the message's id. "
-            "Score: the accuracy, the mean over three repeats (maximize). A message left without a "
+            f"A screening stage first classifies {SCREEN['per_label'] * len(LABELS)} of the messages "
+            f"({SCREEN['per_label']} per intent); a prompt below accuracy {SCREEN['threshold']} there is "
+            "screened out. Score: the accuracy on all messages, the mean over three repeats (maximize). "
+            "A message left without a "
             "listed label counts as wrong; an answer without a labels object makes the candidate "
             "invalid. Gold development labels and final examples are never proposer "
             "context; the final uses other messages.\n\n"
@@ -353,11 +370,16 @@ def score(cases, records):
             "prompt_sha256": judge.template_sha256(classification.PROMPT),
             "labels": LABELS,
         }
-        for target, data in ((task, dev), (verifier, final)):
+        for target, data, extra in (
+            (task, dev, {"screen": {k: SCREEN[k] for k in ("stage", "per_label")}}),
+            (verifier, final, {}),
+        ):
             (target / "data.json").write_text(
                 json.dumps(data, ensure_ascii=False) + "\n"
             )
-            (target / "model.json").write_text(json.dumps(classify, indent=2) + "\n")
+            (target / "model.json").write_text(
+                json.dumps({**classify, **extra}, indent=2) + "\n"
+            )
         fits(settings, CLASSIFY_TIMEOUT, CLASSIFICATION)
         evaluate = {
             "command": [sys.executable, "-m", "universal_evolve.classification"],
@@ -374,7 +396,12 @@ def score(cases, records):
                 "objective": "maximize",
             },
             "candidate": {"kind": "prompt", "root": "seed", "paths": ["prompt.md"]},
-            "evaluate": evaluate,
+            # A screening stage on a fixed subset, so promotion can be benchmarked.
+            "evaluate": {
+                **evaluate,
+                "stages": [SCREEN["stage"], "main"],
+                "thresholds": {SCREEN["stage"]: SCREEN["threshold"]},
+            },
             "final": {
                 **evaluate,
                 "dir": str(verifier.resolve()),
@@ -403,6 +430,7 @@ def score(cases, records):
                     if name not in ("kernel-speed", "judge-check")
                 ],
                 "final_matrix_only": ["kernel-speed"],
+                "smoke_tasks": SMOKE,
                 "classifier_model": CLASSIFIER_MODEL,
                 "references": references(examples, built),
                 "judge_traps": sorted(TRAPS),

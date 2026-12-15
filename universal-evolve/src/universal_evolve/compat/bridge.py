@@ -12,8 +12,10 @@ every 0.5 s, with no timeout. So the bridge answers every request:
 - every attempt is an auxiliary attempt with its usage, in ``bridge-usage.jsonl``.
 
 OpenEvolve deletes and recreates the queue when it starts, so the bridge watches
-``<output>`` and tolerates the queue appearing late. It exits when the given
-process exits, or after ``idle`` seconds with nothing to do.
+``<output>`` and tolerates the queue appearing late. It stops on SIGTERM or SIGINT,
+when the watched process exits, or after ``idle`` seconds with nothing to do. A
+stop dispatches nothing more and cancels the calls in flight (SIGTERM to Headless,
+then SIGKILL after its grace); each keeps its usage row, and gets no answer.
 """
 
 import json
@@ -35,6 +37,10 @@ PREFACE = (
     "Reply with your answer as plain text. Everything you need is in this message; "
     "there are no files to read and no commands to run.\n\n"
 )
+NOT_DISPATCHED = {
+    "schema": "universal-evolve/usage/1",
+    "usage_status": "not_applicable",
+}
 
 
 def settings_from(export_dir: Path | None, overrides: dict) -> dict:
@@ -73,7 +79,12 @@ def _alive(pid: int | None) -> bool:
         return False
     except PermissionError:
         return True
-    return True
+    try:
+        # An exited child that its parent has not reaped yet still answers kill 0.
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return True
+    return state != "Z"
 
 
 class Bridge:
@@ -130,7 +141,15 @@ class Bridge:
         self.evaluation_cost = 0.0
         self.spending_stopped = None
         self.handled = set()
+        self.requests = 0
+        # Set by a signal or when the watched process exits; cancels calls in flight.
         self.stopping = threading.Event()
+        self.stop_reason = None
+
+    def stop(self, reason: str):
+        """Dispatch nothing more and cancel the calls in flight."""
+        self.stop_reason = self.stop_reason or reason
+        self.stopping.set()
 
     # -- records ------------------------------------------------------------------
 
@@ -244,6 +263,10 @@ class Bridge:
 
     def handle(self, path: Path):
         task_id = path.name[: -len(".json")]
+        if self.stopping.is_set():
+            return  # submitted before the stop, never dispatched
+        with self.lock:
+            self.requests += 1
         try:
             task = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
@@ -288,7 +311,14 @@ class Bridge:
         workspace.mkdir(parents=True)
         (workspace / "packet.md").write_text(prompt, encoding="utf-8")
 
+        dispatched = []
+
         def attempt(number):
+            if self.stopping.is_set():
+                # Nothing runs, so there is no usage row either.
+                return headless.Attempt(
+                    number, "cancelled", False, None, "", dict(NOT_DISPATCHED), 0.0
+                )
             if number > 1 and self._spending_allowed():
                 return headless.Attempt(
                     number,
@@ -304,8 +334,13 @@ class Bridge:
                     0.0,
                 )
             made = headless.run_cli(
-                self.invocation, workspace, number=number, binary=self.binary
+                self.invocation,
+                workspace,
+                number=number,
+                binary=self.binary,
+                cancel=self.stopping,
             )
+            dispatched.append(made)
             if made.outcome != "cost_limit":
                 self._account(made.usage)
             self._append(
@@ -333,7 +368,17 @@ class Bridge:
         finally:
             shutil.rmtree(workspace, ignore_errors=True)
         final = made[-1]
-        if final.outcome == "ok":
+        if final.outcome == "cancelled":
+            # The bridge is stopping: no answer, and nothing is retried.
+            self.event(
+                "cancelled",
+                task=task_id,
+                task_created=created,
+                prompt_key=key,
+                reason=self.stop_reason,
+                attempts=len(dispatched),
+            )
+        elif final.outcome == "ok":
             self._answer(task_id, final.final_message)
             self.event(
                 "answered", task=task_id, prompt_key=key, attempts=len(made), bytes=size
@@ -373,31 +418,40 @@ class Bridge:
         self.event(
             "started", pid=os.getpid(), watching=self.pid, agent=self.invocation.agent
         )
-        try:
-            signal.signal(signal.SIGTERM, lambda *_: self.stopping.set())
-        except ValueError:
-            pass  # not the main thread (tests)
+        previous = {}
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                previous[sig] = signal.signal(sig, lambda *_: self.stop("signal"))
         last_activity, futures = time.monotonic(), set()
-        answered = 0
-        with ThreadPoolExecutor(max_workers=int(self.settings["concurrency"])) as pool:
+        pool = ThreadPoolExecutor(max_workers=int(self.settings["concurrency"]))
+        try:
             while not self.stopping.is_set():
+                # Before submitting anything: OpenEvolve may be gone with work queued.
+                if not _alive(self.pid):
+                    self.stop("watched_process_exited")
+                    break
                 futures = {f for f in futures if not f.done()}
                 for path in self.pending():
                     self.handled.add(path.name[: -len(".json")])
                     futures.add(pool.submit(self.handle, path))
-                    answered += 1
                     last_activity = time.monotonic()
                 if futures:
                     last_activity = time.monotonic()
-                elif not _alive(self.pid):
-                    break
                 elif time.monotonic() - last_activity > self.idle:
                     self.event("idle", seconds=self.idle)
+                    self.stop_reason = "idle"
                     break
                 time.sleep(self.poll)
+        finally:
+            # Calls in flight end within Headless's termination grace; queued ones never start.
+            self.stopping.set()
+            pool.shutdown(wait=True, cancel_futures=True)
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
         shutil.rmtree(self.work, ignore_errors=True)
         summary = {
-            "requests": answered,
+            "reason": self.stop_reason,
+            "requests": self.requests,
             "observed_cost": round(self.cost + self.evaluation_cost, 6),
             "spending_stopped": self.spending_stopped,
         }

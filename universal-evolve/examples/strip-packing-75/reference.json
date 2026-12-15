@@ -1,0 +1,86 @@
+{
+  "task": "strip-packing-75",
+  "value": 7.461531680688,
+  "exact_length": "466345730043/62500000000",
+  "kind": "best-known",
+  "source": "examples/strip-packing-75/reference.py, an offline deterministic search without models: 96 seeded starts (numpy seeds 0-95) each anneal over bottom-left placement orders for 1,500 decodings, are compacted with SLSQP and run 3,000 steps of fixed-length annealing; then 16 chains of 50,000 steps (seeds 1000000-1000015) from the 16 best distinct starts. A step perturbs an overlapping state at a length 0.006 below the chain's best (a swap of nearby circles of similar radii, a regional shake, or re-placing two to six neighbouring circles by the bottom-left rule), minimizes the overlap energy at that length (L-BFGS-B) and accepts by the Metropolis rule; SLSQP compactions turn low-energy states into shorter packings. Every optimizer used radii enlarged by 1e-10, so no radius needs shrinking. The best packing, with centres rounded to the 1e-12 grid, has length 7.461531680688, verified exactly by final/eval/judge.py (70 min on 16 workers). The best chain is 0.019 shorter than the next, so optimality is not proven. The radii were drawn for this task, so the value is not published.",
+  "float_value": 7.46153168068765,
+  "radii": "random.Random(\"strip-packing/75\"), 75 draws of uniform(0.05, 0.25), each rounded to 3 decimals (eval/problem.py)",
+  "method": {
+    "multistart": {
+      "starts": 96,
+      "builds_each": 1500,
+      "steps_each": 3000,
+      "seeds": "numpy default_rng(s), s = 0..95",
+      "start": "the radii in decreasing order, each key multiplied by exp(N(0, 0.1)), decoded by the bottom-left rule; simulated annealing over orders (swap or move one to three entries, mostly within 8 places; every 50th decoding restarts from noisy decreasing radii; temperature 0.0015 + 0.018 (1 - k/builds)^1.5), then an SLSQP compaction and the fixed-length annealing below",
+      "best": 7.539351509438882,
+      "best_seed": 2,
+      "median": 7.613306677863417,
+      "values": [
+        7.539351509,
+        7.547279816,
+        7.557508383,
+        7.558119322,
+        7.55988105,
+        7.566135673,
+        7.566722931,
+        7.568521958,
+        7.57217655,
+        7.57244377
+      ],
+      "seconds": 1237.1
+    },
+    "chains": {
+      "chains": 16,
+      "steps": 50000,
+      "gap": 0.006,
+      "seeds": "numpy default_rng(1000000 + chain)",
+      "steps_kind": "perturb the current overlapping state at a length 0.006 below the chain's best: swap one or two circles with a nearby circle whose radius differs by 0.002-0.065 (60%), shake every circle within 0.8 of an anchor (25%), or re-place two to six neighbours of a circle of the best packing by the bottom-left rule (15%); minimize the overlap energy at that length with L-BFGS-B (150 iterations) and accept by the Metropolis rule (temperature 0.22 times the lowest energy, falling with the step count); a state without overlap, a drop of the lowest energy below 0.45 of its previous value, and every ninth step trigger an SLSQP compaction, and a shorter feasible packing becomes the chain's best",
+      "best_chain": 0,
+      "best_chain_start_seed": 2,
+      "chain_values": [
+        7.461531681,
+        7.480406647,
+        7.50116346,
+        7.505435562,
+        7.51995099,
+        7.520077962,
+        7.524922954,
+        7.529221882,
+        7.530889186,
+        7.532626847
+      ],
+      "seconds": 2941.6
+    },
+    "command": "python3 reference.py --starts 96 --builds 1500 --start-steps 3000 --chains 16 --steps 50000 --workers 16 --out <file>",
+    "versions": {
+      "numpy": "2.3.5",
+      "scipy": "1.16.3",
+      "python": "3.12"
+    },
+    "runtime_seconds": 4178.6,
+    "workers": 16
+  },
+  "comparisons": {
+    "seed_bottom_left_greedy": 7.769033792231,
+    "one_compaction_from_seed": 7.759365952080574,
+    "pilot_programs_55s": {
+      "note": "the strip-packing-50 pilot's best programs, unchanged, given the 75 radii and run by eval-once (55 s case limit, one BLAS thread)",
+      "core_v0_gpt_6_1_sol": {
+        "runs": 5,
+        "median": 7.636704881291292,
+        "best": 7.62479098916385,
+        "worst": 7.657849405100836
+      },
+      "openevolve_gpt_6_1_sol": {
+        "runs": 1,
+        "value": 7.673221764746998
+      }
+    },
+    "quick_reference": {
+      "value": 7.529909922823,
+      "command": "python3 reference.py --starts 16 --builds 1000 --start-steps 1500 --chains 8 --steps 6000 --workers 8 --out <file>",
+      "seconds": 396.3
+    }
+  }
+}

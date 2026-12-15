@@ -31,6 +31,25 @@ INHERITED = (
 )
 # Engine-written validation output is never an evaluator input.
 VALIDATION_FILE = "validation.json"
+# search.research: the literature search of a research step (asta literature find).
+LITERATURE_COMMAND = [
+    "asta",
+    "literature",
+    "find",
+    "{query}",
+    "-o",
+    "{output}",
+    "--mode",
+    "{mode}",
+    "--timeout",
+    "{timeout}",
+]
+RESEARCH_DEFAULTS = {
+    "max_steps": 2,
+    "command": LITERATURE_COMMAND,
+    "mode": "fast",
+    "timeout": "300s",
+}
 
 
 def evaluator_defaults(raw: dict, base: dict | None = None):
@@ -202,7 +221,10 @@ def normalize(raw: dict) -> dict:
     search, proposer = config["search"], config["proposer"]
     tiers = proposer.get("tiers", [])
     names = [tier["name"] for tier in tiers]
-    if (proposer.get("models") or tiers) and proposer["kind"] != "headless":
+    # A task may carry tiers or models before `run` makes its proposer Headless
+    # (benchmark arms set them at `start`); an explicit other kind refuses them.
+    explicit = raw.get("proposer", {}).get("kind")
+    if (proposer.get("models") or tiers) and explicit not in {None, "headless"}:
         raise EvolveError("models_and_tiers_require_a_headless_proposer")
     # A tier may not run with less isolation than profiles.proposer reports.
     if proposer["profile"] == "contained" and any(
@@ -230,6 +252,17 @@ def normalize(raw: dict) -> dict:
         raise EvolveError("island_models_requires_several_islands")
     if search.get("explore") and not search.get("notes", {}).get("interval"):
         raise EvolveError("explore_requires_notes_interval")
+    if "research" in search:
+        research = search["research"] = {
+            **deepcopy(RESEARCH_DEFAULTS),
+            **search["research"],
+        }
+        if duration(research["timeout"]) <= 0:
+            raise EvolveError("nonpositive_timeout: search.research.timeout")
+        # The engine passes the query in, and reads the results back from {output}.
+        for placeholder in ("{query}", "{output}"):
+            if not any(placeholder in argument for argument in research["command"]):
+                raise EvolveError(f"research_command_needs_placeholder: {placeholder}")
     if search.get("archive") and any(
         not (math.isfinite(d["lower"]) and math.isfinite(d["upper"]))
         or d["lower"] >= d["upper"]
@@ -261,6 +294,14 @@ def normalize(raw: dict) -> dict:
     for key in ("wall", "lease"):
         if duration(config["budget"][key]) <= 0:
             raise EvolveError(f"nonpositive_duration: budget.{key}")
+    stagnation = config["budget"]["stagnation"]
+    if (
+        "research" in search
+        and stagnation
+        and search["research"]["after"] >= stagnation
+    ):
+        # budget.stagnation drains the run first; research is due only while active.
+        raise EvolveError("research_after_must_be_below_budget_stagnation")
     return config
 
 
