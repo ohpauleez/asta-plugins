@@ -1965,13 +1965,10 @@ Every command supports `--json`, and errors carry a `{code, reason}` object.
   - `tests/test_integration.py`;
   - `scripts/verify-plugin-install.sh`;
   - optionally `scripts/docker-smoke-test.sh`.
-- **OpenCode adapter:**
-  - `integrations/opencode/src/catalog.ts`: the regular expression that rewrites `bundle:skill` references
-    hard-codes `asta-(?:tools|flows|assistant|dev)` (line 41). Without `evolve` in it, `asta-evolve:` references
-    are neither rewritten nor validated in the OpenCode build;
-  - `integrations/opencode/src/cli.ts` (the bundles help text) and `integrations/opencode/README.md` (five bundles);
-  - then `make build-opencode` and `make test-opencode`. `build-skills.mjs` reads bundles from `marketplace.json`
-    and requires every plugin version to match `package.json`.
+- **OpenCode:** upstream installs every Asta skill into OpenCode 2.4.4+ with `npx skills add allenai/asta-plugins
+  -g -a opencode`, and `scripts/verify-opencode-install.sh` checks that OpenCode loads each one. A new bundle needs no
+  OpenCode-specific change. (The fork's native adapter in `integrations/opencode/`, which rewrote `bundle:skill`
+  references and selected bundles, was removed when the fork synced with upstream `main`.)
 - **Docs:** `README.md`, `plugins/README.md` and `CHANGELOG.md`.
 
 ### 12.3 Skills (`plugins/asta-evolve/skills/`)
@@ -2293,7 +2290,7 @@ usage is recorded as an estimate, not a charge.
 | 2.3 | Headless proposer: capability matrix, preflight, exact mapping, billing, usage, retries; command proposer | The proposer tests from §15.3 pass, including the real SDK against the fake binary and `--print-command` checks for every allowed combination |
 | 2.4 | Contained proposers (Headless `--docker`) and the canary suite | S5 passes under contained; the cooperative limits are documented by tests |
 | 2.5 | Fork: `asta evolve` passthrough (§12.1) | `make ci` passes; minimum-version enforcement is tested |
-| 2.6 | Fork: bundle and skills (§12.2–12.3), including `catalog.ts` | `make check-skills`, the dependency tests and the adapter tests pass; `asta-evolve:` references are rewritten in the OpenCode build; the skills appear with `/asta-skills enable-bundle asta-evolve` |
+| 2.6 | Fork: bundle and skills (§12.2–12.3) | `make check-skills` and the dependency tests pass; `scripts/verify-opencode-install.sh` loads the three evolve skills in OpenCode |
 | 2.7 | Live acceptance in **Claude Code and OpenCode**: an in-session run of ≥ 30 proposals on `circle-packing-26` with `--work-root ~/.asta/evolve/work`; Headless `run` of ≥ 50 proposals with `claude` (message × cooperative, `none`) and `opencode` (message × contained) | Records validate; funnel and reports are produced; no scores were self-reported; the in-session run needed no per-file permission prompts. **Cap set before running** |
 
 ### Phase 3: Benchmarks, ShinkaEvolve, v1 techniques
@@ -2829,8 +2826,6 @@ sets the cap before Phase 3.3 and 3.7.
   - `plugins/asta-evolve/skills/{evolve-setup,evolve,evolve-inspect}/…`
   - `tests/test_skills.py`, `tests/test_plugin_dependencies.py`, `tests/test_integration.py`
   - `scripts/verify-plugin-install.sh` (and optionally `scripts/docker-smoke-test.sh`)
-  - `integrations/opencode/src/catalog.ts`, `integrations/opencode/src/cli.ts`, `integrations/opencode/README.md`
-    (then rebuild)
   - `README.md`, `plugins/README.md`, `CHANGELOG.md`
   - Phase 4: `plugins/asta-assistant/skills/{plan-work,review-plan,do-work,review-work}/SKILL.md` and
     `asta-assistant`'s dependencies

@@ -42,7 +42,8 @@ Plan revision 5 records each finding and its resolution (Appendix F). In short:
 - The new tests include a contained run through the real SDK that fails if the worker keeps its own environment.
 - The fork: 817 tests (814 passed, 3 platform skips), with a local `sqlite3` shim so the session-store tests run.
   Its Python SDK passes 70 tests.
-- The OpenCode adapter passes 11 tests.
+- The OpenCode adapter passes 11 tests. (The fork's native adapter was removed later, when the fork synced with
+  upstream `main`; upstream installs the skills in OpenCode with `npx skills add`.)
 
 **Live checks.** These used `github-copilot/gpt-6-luna` under a separate $5 authorization. They cost about **$0.022**
 in total, native-reported.
@@ -124,7 +125,8 @@ justify changes to the grammar, selection defaults or claims of superiority.
 - OpenCode npm package plus real V2 native registry/prompt tests: **11 passed**
   using the adapter's pinned OpenCode 2.0.15 binary, including in-app
   enable-bundle/disable-bundle and prompt visibility for all three evolve skills.
-  All 30 skills validate.
+  All 30 skills validate. (The adapter, these tests and the OPENCODE_RESULT
+  fixtures below were removed when the fork synced with upstream `main`.)
 - The root plugin suite initially exposed stale CI test fixtures missing
   OPENCODE_RESULT, introduced by the earlier OpenCode integration. The fixtures
   now supply that result, and a new test explicitly requires OpenCode success.

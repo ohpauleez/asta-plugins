@@ -105,7 +105,9 @@ fix has a regression test.
   - Native `run` with Headless SDK/CLI and command proposers, durable physical-attempt documents, permanently
     consumed attempts, registration-gated workers, named containers, lease renewal and bounded retries.
   - Raw submissions before protected-region restoration; in-session physical attempt counts remain unknown.
-  - Local `asta evolve` passthrough, three asta-evolve skills and OpenCode bundle/catalog integration.
+  - Local `asta evolve` passthrough and three asta-evolve skills. OpenCode installs them with the rest of Asta
+    (`npx skills add allenai/asta-plugins -g -a opencode`); the fork's native OpenCode adapter, and its asta-evolve
+    bundle and catalog integration, were removed when the fork synced with upstream `main`.
 - **OpenEvolve (plan §10.2–10.4), at the pinned commit `e833158b`.**
   - `export --to openevolve`: seeds on their islands, an evaluator that runs the full plan through `eval-once`
     (restoring protected regions, pinning the identity, with the launch environment frozen), a configuration whose

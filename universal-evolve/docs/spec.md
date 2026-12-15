@@ -1,7 +1,7 @@
 # universal-evolve: normative specification
 
 Generated from revision 7 of the implementation plan, sections 4–10, verbatim.
-Source SHA-256: `caf38fe8325fdced786499b6fcabc6577327ff521fa6738431010b32f42dc0c8`.
+Source SHA-256: `d836c3c4ab31abaa5ceff51a56d8b87c4bd67f1f661984e3e9c9da3f5eed6f69`.
 
 **This specification is the target contract, not a claim that every
 capability or evidence obligation has been implemented.** See
