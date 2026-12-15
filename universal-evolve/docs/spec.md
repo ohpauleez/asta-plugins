@@ -1,7 +1,7 @@
 # universal-evolve: normative specification
 
 Generated from revision 7 of the implementation plan, sections 4–10, verbatim.
-Source SHA-256: `25c64d957e7e1a197801823caae1901655637b22fbf520677dc286115a8f77d8`.
+Source SHA-256: `caf38fe8325fdced786499b6fcabc6577327ff521fa6738431010b32f42dc0c8`.
 
 **This specification is the target contract, not a claim that every
 capability or evidence obligation has been implemented.** See
@@ -631,6 +631,8 @@ f+1)` with no owner, marked `orphaned` until a process acquires it.
   `unknown_cost = "stop"` moves the run to `stopping` with reason `unknown_cost`.
   - Counted cost covers proposer attempts, bridge and auxiliary calls (§7.5), and evaluator-reported usage.
   - In-flight calls can overshoot the threshold. This is documented, and the overshoot is reported.
+  - A `not_applicable` record (a literature search, a call refused before dispatch) is effort without tokens or
+    cost: never unknown cost, and left out of the token totals of §17.3.
   - Only costs whose basis is in `cost_bases` count. `status` warns when usage reports cost under other bases, which
     the threshold cannot stop on.
   - `run` refuses a Headless proposer unless `cost_usd > 0` or the operator passes `--no-cost-limit`.
@@ -1142,7 +1144,8 @@ because the SDK merges `os.environ` into any environment it is given; it stages 
 (OpenCode v1: `.local/share/opencode/auth.json`; v2 keeps logins in its database, which is never copied). An
 operator may wrap a cooperative agent's executable with the fork's `HEADLESS_AGENT_BIN` (for example a bubblewrap
 script); Headless refuses it with `--docker`, and contained workers drop it. Headless's `run_cli` stops an agent with
-SIGTERM to its process group, then SIGKILL after a 3 s grace.
+SIGTERM to its process group, then SIGKILL after a 3 s grace. `run_cli` can be cancelled; a cancelled attempt is
+`cancelled`, not retried, with the usage Headless reported, else `missing`.
 
 **OpenCode no-tools wrapper.** For evaluator, judge and tool-free proposer calls on OpenCode v2 (which has no
 `--allow none`), the engine ships `templates/opencode_no_tools.py`, used as `HEADLESS_AGENT_BIN`. For `run` it starts
@@ -1198,8 +1201,9 @@ threshold**. They are:
 
 - bridge answers (§10.3);
 - run notes and the `explore` summaries (v1);
-- research steps reported with `note add --usage` (literature searches have `usage_status: not_applicable` unless
-  they bill model tokens);
+- research steps: the runner's query and note calls (§14). Its literature searches are attempts of kind
+  `literature` with `usage_status: not_applicable`, counted as effort, never as cost. An orchestrator reports its
+  own steps with `note add --usage`;
 - any future novelty judge.
 
 ---
@@ -1491,8 +1495,14 @@ and `bridge openevolve` itself refuses to spend without a threshold or the flag.
 - **Spending:** the bridge stops spending at the export's `cost_usd` (or `--cost-usd`), counting the `cost_bases`;
   with a threshold set, unknown usage stops it too, as `budget.unknown_cost = "stop"` does natively. After that,
   every request gets an empty answer.
-- `run.sh` runs `bridge --check` (the preflight alone, exit 7 on failure), then starts the bridge **before**
-  OpenEvolve. The bridge exits when OpenEvolve's PID exits or after `--idle`.
+- `run.sh` runs `bridge --check` (the preflight alone, exit 7 on failure), starts the bridge **before** OpenEvolve,
+  and stops it after OpenEvolve exits, before `import` reads its records.
+- **Stopping.** The bridge stops on SIGTERM or SIGINT, when the watched process exits (checked before each
+  dispatch), or after `--idle`. A stop dispatches nothing more and cancels the calls in flight: Headless's group gets
+  SIGTERM, then SIGKILL after 3 s. A cancelled call keeps its row in `bridge-usage.jsonl` (usage as Headless
+  reported it, else `missing`) and gets no answer. The last event, `stopped`, names the reason (`signal`,
+  `watched_process_exited`, `idle`). Revision 6's bridge waited for calls in flight, which kept billing after a
+  campaign stopped.
 
 ### 10.4 `import --from openevolve`
 
@@ -1516,7 +1526,9 @@ and `bridge openevolve` itself refuses to spend without a threshold or the flag.
     `error` when the LLM call itself failed;
   - an ID map (`import.json`) and any unresolved parents;
   - attempts and usage from the bridge, joined to iterations by prompt hash; identical prompts are paired in order
-    of creation. Corrupt or malformed bridge and evaluator-usage lines count as `missing` usage, never as zero;
+    of creation. Corrupt or malformed bridge and evaluator-usage lines count as `missing` usage, never as zero. A
+    call the bridge cancelled at a stop is an attempt with `missing` usage unless Headless reported usage; a request
+    never dispatched has no row;
   - a program's own `operator` key when it names an engine operator (the Shinka import uses this), otherwise the
     mapping from OpenEvolve's mode.
 - **Reads safely:** stored evaluations through link-refusing, size-capped reads; unreadable ones are listed in

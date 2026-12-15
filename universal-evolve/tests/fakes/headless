@@ -9,7 +9,9 @@ otherwise), and answers in the real output formats: plain text, the trailing
 
 Behaviour comes from the environment:
 
-- ``FAKE_HEADLESS_MODE``: respond (default), files, empty, fail, billing, hang;
+- ``FAKE_HEADLESS_MODE``: respond (default), files, empty, fail, billing, hang, slow;
+- ``FAKE_HEADLESS_SLEEP``: seconds the slow mode waits before it responds (default 30);
+- ``FAKE_HEADLESS_USAGE_ON_TERM``: when set, SIGTERM prints the usage line, then exits 143;
 - ``FAKE_HEADLESS_SCRIPT``: a JSON list of modes, one per run, overriding the mode;
 - ``FAKE_HEADLESS_RESPONSE``: a file whose content is the final message;
 - ``FAKE_HEADLESS_RESPONSES``: a JSON list of final messages, used in turn;
@@ -262,8 +264,19 @@ def main():
                 )
                 + "\n"
             )
+    if os.environ.get("FAKE_HEADLESS_USAGE_ON_TERM") and options.get("--usage"):
+        import signal
+
+        def reported(*_):
+            print(json.dumps({"usage": usage(agent, options)}), flush=True)
+            os._exit(143)
+
+        signal.signal(signal.SIGTERM, reported)
     if current == "hang":
         time.sleep(3600)
+    if current == "slow":
+        time.sleep(float(os.environ.get("FAKE_HEADLESS_SLEEP", "30")))
+        current = "respond"
     if current == "fail":
         fail("the agent exited with status 1", 1, options)
     if current == "billing":

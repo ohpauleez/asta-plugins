@@ -397,6 +397,62 @@ def test_a_hung_agent_is_killed_at_the_outer_deadline(tmp_path, fake, monkeypatc
     assert time.monotonic() - start < 10
 
 
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("reported", [False, True])
+def test_a_cancelled_call_ends_within_the_grace_and_keeps_reported_usage(
+    tmp_path, fake, monkeypatch, reported
+):
+    import threading
+    import time
+
+    monkeypatch.setenv("FAKE_HEADLESS_MODE", "hang")
+    if reported:
+        monkeypatch.setenv("FAKE_HEADLESS_USAGE_ON_TERM", "1")
+    cancel = threading.Event()
+
+    def stop_when_dispatched():
+        while not fake():
+            time.sleep(0.05)
+        cancel.set()
+
+    threading.Thread(target=stop_when_dispatched, daemon=True).start()
+    start = time.monotonic()
+    attempt = headless.run_cli(
+        invocation("claude"), workspace(tmp_path), binary=str(FAKE), cancel=cancel
+    )
+    assert attempt.outcome == "cancelled" and not attempt.retryable
+    assert time.monotonic() - start < headless.TERM_GRACE + 5
+    assert not alive(fake()[0]["pid"])
+    # Usage stays what Headless reported; without a report it is missing, never zero.
+    usage = attempt.usage
+    if reported:
+        assert usage["usage_status"] == "reported" and usage["cost"] == 0.0098
+    else:
+        assert usage["usage_status"] == "missing" and usage["cost"] is None
+
+
+def test_a_call_that_finishes_is_not_cancelled(tmp_path, fake, monkeypatch):
+    import threading
+
+    monkeypatch.setenv("FAKE_HEADLESS_MODE", "slow")
+    monkeypatch.setenv("FAKE_HEADLESS_SLEEP", "0.5")
+    attempt = headless.run_cli(
+        invocation("claude"),
+        workspace(tmp_path),
+        binary=str(FAKE),
+        cancel=threading.Event(),
+    )
+    assert attempt.outcome == "ok" and attempt.final_message == "fake answer"
+    assert attempt.usage["usage_status"] == "reported"
+
+
 def test_the_real_sdk_drives_the_fake(tmp_path, fake, monkeypatch):
     pytest.importorskip("headless_cli")
     response = tmp_path / "answer.txt"

@@ -93,37 +93,34 @@ def main():
     ]
     if interruptions:
         keys = {(row["task"], row["arm"], row["replicate"]) for row in rows}
-        for task in spec["tasks"]:
-            for arm in spec["arms"]:
-                for replicate in range(spec["replicates"]):
-                    key = (task["name"], arm["name"], replicate)
-                    if key in keys:
-                        continue
-                    cell = (
-                        args.matrix.parent / f"{task['name']}-{arm['name']}-{replicate}"
-                    )
-                    run = next(
-                        (
-                            path
-                            for path in (cell / "run", cell / "export/run")
-                            if (path / "state.sqlite").exists()
-                        ),
-                        None,
-                    )
-                    row = {
-                        "task": task["name"],
-                        "arm": arm["name"],
-                        "replicate": replicate,
-                        "mode": spec["mode"],
-                        "phase": "development",
-                        "status": "failed" if run else "not_run",
-                        "reason": "campaign_interrupted"
-                        if run
-                        else "campaign_interrupted_not_run",
-                    }
-                    if run:
-                        row["run"] = str(run)
-                    rows.append(row)
+        # Cells an arm does not run are absent by design, not unrun.
+        for task, arm, replicate in benchmark.design_cells(spec):
+            key = (task["name"], arm["name"], replicate)
+            if key in keys:
+                continue
+            cell = args.matrix.parent / f"{task['name']}-{arm['name']}-{replicate}"
+            run = next(
+                (
+                    path
+                    for path in (cell / "run", cell / "export/run")
+                    if (path / "state.sqlite").exists()
+                ),
+                None,
+            )
+            row = {
+                "task": task["name"],
+                "arm": arm["name"],
+                "replicate": replicate,
+                "mode": spec["mode"],
+                "phase": "development",
+                "status": "failed" if run else "not_run",
+                "reason": "campaign_interrupted"
+                if run
+                else "campaign_interrupted_not_run",
+            }
+            if run:
+                row["run"] = str(run)
+            rows.append(row)
     for row in rows:
         # Runners before the unsupported-export fix recorded an engine's export
         # refusal (exit 3, nothing ran) as a failed command; publish it as the
@@ -193,7 +190,7 @@ def main():
                 status="incomplete", reason="logical_proposal_budget_not_reached"
             )
     benchmark.resolve_references(rows, spec["tasks"])
-    expected = len(spec["tasks"]) * len(spec["arms"]) * spec["replicates"]
+    expected = len(benchmark.design_cells(spec))
     args.out.mkdir(parents=True, exist_ok=True)
     complete = not interruptions and len(rows) == expected
     benchmark.report(rows, args.out, "development", complete=complete)
@@ -267,6 +264,7 @@ def main():
             multiobjective=registration.get("multiobjective", False)
             and not registration.get("capability_default", False),
             capability_default=registration.get("capability_default", False),
+            design=benchmark.design(spec),
         )
         decision["registration"] = registration["name"]
         decisions.append(decision)

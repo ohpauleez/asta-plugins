@@ -935,13 +935,24 @@ def inject(store, source: Path, *, island=None, no_wait=False, note_file=None):
     )
 
 
-def note_add(store, file: Path, *, author="operator", usage_record=None, attempt=None):
+def note_add(
+    store,
+    file: Path,
+    *,
+    author="operator",
+    usage_record=None,
+    attempt=None,
+    attempts=None,
+):
     content = file.read_bytes()
     if len(content) > 65536:
         raise EvolveError("note_too_large")
     content_text = text(content)
-    # An auxiliary summary links the recorded attempt that wrote it.
+    # An auxiliary summary links the recorded attempt that wrote it; a research
+    # note also links every attempt of its step.
     link = {"attempt": attempt} if attempt else {}
+    if attempts:
+        link["attempts"] = list(attempts)
     with decisions(store), publication(store):
         nid = store.allocate("n")
         row = {

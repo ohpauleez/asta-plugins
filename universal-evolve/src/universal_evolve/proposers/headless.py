@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .. import headless_usage
+from .. import headless_usage, slots
 from ..errors import EvolveError
 from ..formats import duration
 
@@ -45,6 +45,8 @@ KILL_MARGIN = 30
 # Headless escalates its agent's group from SIGTERM to SIGKILL after 1 s and
 # finishes after 2 s; wait longer before killing Headless itself.
 TERM_GRACE = 3
+# How often a cancellable call checks its cancellation.
+CANCEL_POLL = 0.2
 
 
 @dataclass(frozen=True)
@@ -523,7 +525,8 @@ def preflight(
 @dataclass
 class Attempt:
     number: int
-    outcome: str  # ok, empty, failed, timeout, billing_unavailable, unavailable
+    # ok, empty, failed, timeout, billing_unavailable, unavailable, cancelled
+    outcome: str
     retryable: bool
     exit_code: int | None
     final_message: str
@@ -555,11 +558,65 @@ def run_cli(
     prompt_file: Path | None = None,
     env: dict | None = None,
     container_name: str | None = None,
+    cancel=None,
 ) -> Attempt:
-    """One attempt through the CLI. The outer kill fires at timeout + ``KILL_MARGIN`` s."""
+    """One attempt through the CLI. The outer kill fires at timeout + ``KILL_MARGIN`` s.
+
+    ``cancel`` (a ``threading.Event``) ends the call early: Headless's group gets
+    SIGTERM, then SIGKILL after ``TERM_GRACE`` s, and the attempt is ``cancelled``
+    with the usage Headless reported, if any, else ``missing``.
+    """
     prompt_file = prompt_file or workspace / "packet.md"
     prepare_workspace(invocation, workspace)
     schema = write_schema(workspace) if invocation.output_schema else None
+    # A slot of the model's pool (UNIVERSAL_EVOLVE_CALL_SLOTS) is held from just
+    # before Headless starts until it has exited. The wait is outside the call's
+    # own timeout and its recorded seconds; no slot, no call, nothing spent.
+    try:
+        slot = slots.call_slot(invocation.model, cancel=cancel)
+        slot.__enter__()
+    except EvolveError as exc:
+        return Attempt(
+            number,
+            "cancelled" if "cancelled" in exc.reason else "unavailable",
+            False,
+            None,
+            "",
+            {
+                "schema": "universal-evolve/usage/1",
+                "usage_status": "not_applicable",
+                "raw": {"reason": exc.reason},
+            },
+            0.0,
+            exc.reason,
+        )
+    try:
+        return _run_cli(
+            invocation,
+            workspace,
+            number,
+            binary,
+            prompt_file,
+            schema,
+            env,
+            container_name,
+            cancel,
+        )
+    finally:
+        slot.__exit__(None, None, None)
+
+
+def _run_cli(
+    invocation,
+    workspace,
+    number,
+    binary,
+    prompt_file,
+    schema,
+    env,
+    container_name,
+    cancel,
+) -> Attempt:
     start = time.monotonic()
     try:
         process = subprocess.Popen(
@@ -593,11 +650,15 @@ def run_cli(
             str(exc),
         )
     try:
-        stdout, stderr = process.communicate(
-            timeout=invocation.timeout_seconds + KILL_MARGIN
+        stdout, stderr, ended = wait(
+            process, invocation.timeout_seconds + KILL_MARGIN, cancel
         )
-    except subprocess.TimeoutExpired:
-        stdout, stderr = _terminate(process)
+    except BaseException:
+        # The caller was signalled; this CLI has its own session. SIGTERM first so
+        # Headless forwards it to the agent's detached group before it exits.
+        _terminate(process)
+        raise
+    if ended == "timeout":
         return Attempt(
             number,
             "timeout",
@@ -608,15 +669,46 @@ def run_cli(
             time.monotonic() - start,
             stderr[-4000:],
         )
-    except BaseException:
-        # The caller was signalled; this CLI has its own session. SIGTERM first so
-        # Headless forwards it to the agent's detached group before it exits.
-        _terminate(process)
-        raise
+    if ended == "cancelled":
+        # The call may have spent: keep what Headless reported, never a zero.
+        _, usage = headless_usage.from_stdout(stdout)
+        return Attempt(
+            number,
+            "cancelled",
+            False,
+            None,
+            "",
+            usage,
+            time.monotonic() - start,
+            stderr[-4000:],
+        )
     message, usage = headless_usage.from_stdout(stdout)
     return _classify(
         number, process.returncode, message, usage, time.monotonic() - start, stderr
     )
+
+
+def wait(process, seconds: float, cancel=None) -> tuple[str, str, str | None]:
+    """(stdout, stderr, how it ended) for a process in its own session.
+
+    ``how`` is None when the process exited by itself, else ``timeout`` (after
+    ``seconds``) or ``cancelled`` (``cancel`` was set); both end its group with
+    ``_terminate``. Without ``cancel`` this is one blocking ``communicate``.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        if cancel is not None and cancel.is_set():
+            return (*_terminate(process), "cancelled")
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return (*_terminate(process), "timeout")
+        try:
+            stdout, stderr = process.communicate(
+                timeout=left if cancel is None else min(left, CANCEL_POLL)
+            )
+        except subprocess.TimeoutExpired:
+            continue
+        return stdout, stderr, None
 
 
 def _terminate(process) -> tuple[str, str]:
@@ -633,7 +725,12 @@ def _terminate(process) -> tuple[str, str]:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    return process.communicate()
+    try:
+        return process.communicate(timeout=TERM_GRACE)
+    except subprocess.TimeoutExpired:
+        # A descendant left the group and still holds the pipes.
+        process.wait()
+        return "", ""
 
 
 async def run_sdk(

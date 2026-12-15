@@ -142,14 +142,27 @@ def recover(store):
                     state["attempts"][aid].update(
                         state="finished", outcome="cancelled", content_present=False
                     )
+                    # A literature search reports no per-call price: an interrupted
+                    # one is effort, never unknown cost. A model call may have spent.
+                    record = (
+                        {
+                            "schema": "universal-evolve/usage/1",
+                            "usage_status": "not_applicable",
+                            "raw": {
+                                "service": attempt.get("service"),
+                                "calls": 1,
+                                "results": None,
+                            },
+                        }
+                        if attempt.get("kind") == "literature"
+                        else {
+                            "schema": "universal-evolve/usage/1",
+                            "usage_status": "missing",
+                        }
+                    )
                     identifiers = usage(
                         state,
-                        [
-                            {
-                                "schema": "universal-evolve/usage/1",
-                                "usage_status": "missing",
-                            }
-                        ],
+                        [record],
                         {"attempt": aid, "packet": attempt["packet"]},
                     )
                     state["attempts"][aid]["usage"] = identifiers

@@ -7,6 +7,7 @@ laws: errors span orders of magnitude, and on a linear scale reducing 0.5 to
 0.02 would already count as 96% of the way to zero (plan §17.1).
 """
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -47,6 +48,9 @@ def score(cases, records):
                 "metrics": {"mse": mse, "nmse": nmse},
             }
         )
+    # Predictions rounded to 6 significant digits: equal for functionally identical
+    # families (the fit is deterministic), whatever their text.
+    canonical = [[float(f"{v:.6g}") for v in r["result"]] for r in records]
     nmse = sum(i["metrics"]["nmse"] for i in instances) / len(instances)
     worst = max(instances, key=lambda i: i["metrics"]["nmse"])
     return {
@@ -55,6 +59,7 @@ def score(cases, records):
         "gates": {"finite_predictions": True},
         "metrics": {"nmse": nmse, "worst_law_nmse": worst["metrics"]["nmse"]},
         "instances": instances,
+        "fingerprint": hashlib.sha256(json.dumps(canonical).encode()).hexdigest()[:32],
         "feedback": f"Mean normalized MSE over the laws: {nmse:.4g} "
         f"(log10 {math.log10(max(nmse, FLOOR)):.4f}). "
         f"Worst law: {worst['id']} ({worst['metrics']['nmse']:.4g}).",

@@ -29,10 +29,38 @@ from .formats import (
     store_dumps,
     timestamp,
 )
-from .store import apply_event, empty_state
+from .store import apply_event, empty_state, values
 
 ROWS = {"candidates": "candidate", "packets": "packet-row", "products": "product"}
 PROGRESS = ".projection.json"
+# The author of the notes a research step writes (auxiliary.research).
+RESEARCH_AUTHOR = "research"
+
+
+def improvements(state) -> int:
+    """How many resolved packets improved the best; each resets ``stagnation``."""
+    return sum(
+        bool(p.get("improved_best")) and p.get("outcome") is not None
+        for p in values(state["packets"])
+    )
+
+
+def research_due(state) -> bool:
+    """Whether a research step is owed (``search.research``).
+
+    The run is active, its stagnation has reached ``after``, fewer than
+    ``max_steps`` steps have run, and none ran since the best last improved.
+    """
+    run = state["run"]
+    research = run["config"]["search"].get("research")
+    if not research or run["status"] != "active":
+        return False
+    done = run.get("research") or {}
+    return (
+        run["stagnation"] >= research["after"]
+        and done.get("steps", 0) < research.get("max_steps", 2)
+        and done.get("episode") != improvements(state)
+    )
 
 
 def replay(events):
@@ -57,6 +85,13 @@ def run_record(state: dict, seq: int):
             "injected": sum(p["operator"] == "inject" for p in packets),
             "seeds": sum(c["origin"] == "seed" for c in candidates),
             "notes": len(state["notes"]),
+            "research_steps": (run.get("research") or {}).get("steps", 0),
+            "research_notes": sum(
+                n["author"] == RESEARCH_AUTHOR for n in state["notes"].values()
+            ),
+            "literature_calls": sum(
+                a.get("kind") == "literature" for a in state["attempts"].values()
+            ),
             "submissions": sum(p.get("submitted") is not None for p in packets),
             "evaluator_launches": run["launched"],
             "final_launches": run["final_launched"],
@@ -225,10 +260,7 @@ def run_record(state: dict, seq: int):
         },
         "funnel": funnel,
         "stagnation": run["stagnation"],
-        "research_due": bool(
-            run["config"]["search"].get("research", {}).get("after", 0)
-            and run["stagnation"] >= run["config"]["search"]["research"]["after"]
-        ),
+        "research_due": research_due(state),
         "pending_evaluations": sum(
             c["state"] == "claimed" and not c.get("owner")
             for c in state["claims"].values()

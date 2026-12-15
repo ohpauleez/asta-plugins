@@ -159,7 +159,7 @@ These tables are implemented, and are validated like the rest of the file:
 | Table | Keys (default) |
 |---|---|
 | `[evaluation]` | `profile` (`cooperative`), `runtime` (`bwrap`, `podman` or `docker`; the default is the first one available), `cleanup` (`process-group`, or `systemd-scope`), `claim_ttl` (`60s`), `environment` (frozen at `start`), `pass_env` (`[]`) |
-| `[search]` | `islands` (3), `island_capacity` (20), `migration_interval` (25), `alpha` (1.0), `epsilon` (0.1), `inspirations` (3), `repair_pool_size` (10), `repair_attempts` (2), `operators` (`{diff = 0.55, rewrite = 0.25, crossover = 0.1, fix = 0.1}`), `outside_edits` (`restore`), `feedback_max_chars` (4,000), `research.after` (off; only sets `research_due` in `status`), `front_capacity` (64), `front_inspirations` (true; multi-objective tasks only), `selection` (`scalar`; `pareto` needs `[[objectives]]`). Experimental technique switches, all off by default: `init`, `repair`, `explore` (needs `notes.interval`), `bandit`, `island_models`, `preset`, `notes`, `dedup`, `archive` |
+| `[search]` | `islands` (3), `island_capacity` (20), `migration_interval` (25), `alpha` (1.0), `epsilon` (0.1), `inspirations` (3), `repair_pool_size` (10), `repair_attempts` (2), `operators` (`{diff = 0.55, rewrite = 0.25, crossover = 0.1, fix = 0.1}`), `outside_edits` (`restore`), `feedback_max_chars` (4,000), `research` (off; `after = N` turns on research steps, §2.4; also `max_steps` (2), `command`, `mode` (`fast`), `timeout` (`300s`)), `front_capacity` (64), `front_inspirations` (true; multi-objective tasks only), `selection` (`scalar`; `pareto` needs `[[objectives]]`). Experimental technique switches, all off by default: `init`, `repair`, `explore` (needs `notes.interval`), `bandit`, `island_models`, `preset`, `notes`, `dedup`, `archive` |
 | `[proposer]` | `kind` (`in-session`, `headless` or `command`), `profile`, `mode`, `agent`, `model`, `effort`, `billing`, `timeout`, `concurrency`, `max_prompt_bytes` (0: the agent's matrix limit; 120,000 for packets otherwise). Headless only: `[[proposer.models]]` and `[[proposer.tiers]]` (a tier may not weaken the profile) |
 
 ### 1.4 Evaluators
@@ -424,6 +424,31 @@ universal-evolve inject RUN external-candidate/ --note-file provenance.md
   evaluates them like any other candidate.
 - **Never put held-out material, or anything derived from it, into either channel.**
 
+**Research steps** (`search.research`, off by default). An orchestrator that sees `research_due: true` in `status`
+can run a literature step itself and add its findings with `note add`. An unattended Headless `run` makes the step
+itself:
+
+- **When.** The run's stagnation has reached `after`, no step has run since the best last improved, and fewer
+  than `max_steps` (2) steps have run. New packets wait until the calls in flight finish, as for periodic notes.
+  `after` must be below a non-zero `budget.stagnation`, which would drain the run first.
+- **Query.** An auxiliary call (same route and accounting as notes) writes a search query as JSON `{"query": "..."}`
+  from the task description, the best candidate's score and feedback, and an excerpt of its code.
+- **Search.** The engine runs `command`, by default
+  `["asta", "literature", "find", "{query}", "-o", "{output}", "--mode", "{mode}", "--timeout", "{timeout}"]`. It
+  is an attempt of kind `literature`, with its seconds, exit code and number of results, and its outputs are kept
+  under `attempts/`. Its usage record is `not_applicable` (`raw: {"service": "asta-paper-finder", "calls": 1,
+  "results": N}`): Asta reports no price per call, so it counts as effort, never as unknown cost.
+- **Note.** A second auxiliary call turns the first 10 results into a short note with `[n]` citations. The engine
+  appends the numbered sources, then adds the note with author `research`, linked to the step's three attempts.
+  Later packets show it like any other note.
+- **Failures.** A failed call or search, or one that finds nothing, is a `research_failed` event (with the stage);
+  the run carries on. An interrupt cancels the step and stops the run, as `stop` does.
+- **Preflight.** `run` checks, without searching, that the command is on `PATH` and, for Asta, that `asta auth
+  status` reports a login; otherwise it exits 7 (run `asta auth login` first). `doctor --task TASK` reports the same.
+- **Counts.** The funnel has `research_steps`, `literature_calls` and `research_notes`; `benchmark` reports the
+  last two for each cell.
+- Exports to OpenEvolve and ShinkaEvolve do not run research steps; their fidelity notes say so.
+
 ### 2.5 Scale
 
 A run of 1,000 proposals, each ask and tell a separate process, with an evaluator that takes about 0.15 s, costs
@@ -527,8 +552,8 @@ to a queue and `universal-evolve bridge openevolve` answers it through Headless 
 usage. `claude_code`, `copilot_cli`, `codex_app_server` and `openai` use OpenEvolve's own providers instead, and then
 no usage is recorded.
 
-**What is not exported:** the held-out evaluator, private metrics, fingerprints and products, notes and
-injections, and multi-objective tasks. `kind = "files"` tasks cannot be exported.
+**What is not exported:** the held-out evaluator, private metrics, fingerprints and products, notes, research steps
+and injections, and multi-objective tasks. `kind = "files"` tasks cannot be exported.
 
 ### 5.1 The bridge
 
@@ -541,6 +566,12 @@ injections, and multi-objective tasks. `kind = "files"` tasks cannot be exported
   which OpenEvolve records as a failed iteration.
 - With `budget.cost_usd` set, the bridge stops spending once the observed cost of the counted `cost_bases` reaches
   it, or when usage is unknown; later requests get empty answers.
+- It stops on SIGTERM or SIGINT, when the process given with `--pid` exits (checked before each dispatch), or after
+  `--idle` with nothing to do. A stop dispatches nothing more and cancels the calls in flight: Headless gets
+  SIGTERM, then SIGKILL after 3 s. Each cancelled call keeps its usage row (`missing`, so unknown cost, unless
+  Headless reported usage) and gets no answer. The last event is `stopped`, with its `reason`: `signal`,
+  `watched_process_exited` or `idle`.
+- `run.sh` stops the bridge after OpenEvolve exits, and before `import` reads its records.
 - It writes `bridge.json` (the preflight), `bridge-usage.jsonl` (each attempt, with its usage) and
   `bridge-events.jsonl` (each request's result) into OpenEvolve's output directory.
 

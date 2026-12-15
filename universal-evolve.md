@@ -844,6 +844,8 @@ f+1)` with no owner, marked `orphaned` until a process acquires it.
   `unknown_cost = "stop"` moves the run to `stopping` with reason `unknown_cost`.
   - Counted cost covers proposer attempts, bridge and auxiliary calls (§7.5), and evaluator-reported usage.
   - In-flight calls can overshoot the threshold. This is documented, and the overshoot is reported.
+  - A `not_applicable` record (a literature search, a call refused before dispatch) is effort without tokens or
+    cost: never unknown cost, and left out of the token totals of §17.3.
   - Only costs whose basis is in `cost_bases` count. `status` warns when usage reports cost under other bases, which
     the threshold cannot stop on.
   - `run` refuses a Headless proposer unless `cost_usd > 0` or the operator passes `--no-cost-limit`.
@@ -1355,7 +1357,8 @@ because the SDK merges `os.environ` into any environment it is given; it stages 
 (OpenCode v1: `.local/share/opencode/auth.json`; v2 keeps logins in its database, which is never copied). An
 operator may wrap a cooperative agent's executable with the fork's `HEADLESS_AGENT_BIN` (for example a bubblewrap
 script); Headless refuses it with `--docker`, and contained workers drop it. Headless's `run_cli` stops an agent with
-SIGTERM to its process group, then SIGKILL after a 3 s grace.
+SIGTERM to its process group, then SIGKILL after a 3 s grace. `run_cli` can be cancelled; a cancelled attempt is
+`cancelled`, not retried, with the usage Headless reported, else `missing`.
 
 **OpenCode no-tools wrapper.** For evaluator, judge and tool-free proposer calls on OpenCode v2 (which has no
 `--allow none`), the engine ships `templates/opencode_no_tools.py`, used as `HEADLESS_AGENT_BIN`. For `run` it starts
@@ -1411,8 +1414,9 @@ threshold**. They are:
 
 - bridge answers (§10.3);
 - run notes and the `explore` summaries (v1);
-- research steps reported with `note add --usage` (literature searches have `usage_status: not_applicable` unless
-  they bill model tokens);
+- research steps: the runner's query and note calls (§14). Its literature searches are attempts of kind
+  `literature` with `usage_status: not_applicable`, counted as effort, never as cost. An orchestrator reports its
+  own steps with `note add --usage`;
 - any future novelty judge.
 
 ---
@@ -1704,8 +1708,14 @@ and `bridge openevolve` itself refuses to spend without a threshold or the flag.
 - **Spending:** the bridge stops spending at the export's `cost_usd` (or `--cost-usd`), counting the `cost_bases`;
   with a threshold set, unknown usage stops it too, as `budget.unknown_cost = "stop"` does natively. After that,
   every request gets an empty answer.
-- `run.sh` runs `bridge --check` (the preflight alone, exit 7 on failure), then starts the bridge **before**
-  OpenEvolve. The bridge exits when OpenEvolve's PID exits or after `--idle`.
+- `run.sh` runs `bridge --check` (the preflight alone, exit 7 on failure), starts the bridge **before** OpenEvolve,
+  and stops it after OpenEvolve exits, before `import` reads its records.
+- **Stopping.** The bridge stops on SIGTERM or SIGINT, when the watched process exits (checked before each
+  dispatch), or after `--idle`. A stop dispatches nothing more and cancels the calls in flight: Headless's group gets
+  SIGTERM, then SIGKILL after 3 s. A cancelled call keeps its row in `bridge-usage.jsonl` (usage as Headless
+  reported it, else `missing`) and gets no answer. The last event, `stopped`, names the reason (`signal`,
+  `watched_process_exited`, `idle`). Revision 6's bridge waited for calls in flight, which kept billing after a
+  campaign stopped.
 
 ### 10.4 `import --from openevolve`
 
@@ -1729,7 +1739,9 @@ and `bridge openevolve` itself refuses to spend without a threshold or the flag.
     `error` when the LLM call itself failed;
   - an ID map (`import.json`) and any unresolved parents;
   - attempts and usage from the bridge, joined to iterations by prompt hash; identical prompts are paired in order
-    of creation. Corrupt or malformed bridge and evaluator-usage lines count as `missing` usage, never as zero;
+    of creation. Corrupt or malformed bridge and evaluator-usage lines count as `missing` usage, never as zero. A
+    call the bridge cancelled at a stop is an attempt with `missing` usage unless Headless reported usage; a request
+    never dispatched has no row;
   - a program's own `operator` key when it names an engine operator (the Shinka import uses this), otherwise the
     mapping from OpenEvolve's mode.
 - **Reads safely:** stored evaluations through link-refusing, size-capped reads; unreadable ones are listed in
@@ -2146,10 +2158,10 @@ The engine repository does not vendor the reference engines. `compat` installs t
 | v0 | Seeds, injections, notes; functional duplicates recorded; product catalogue; `verify` finals | DeepEvolve, GeoEvolve, QEC, bijections (Appendix C) | `candidate.seeds`, `final.kind` |
 | v1 | Diverse initial seeds: auxiliary calls at `start` (Headless with `cost_usd > 0`; announced on stderr). They use no proposal budget but count as attempts and cost; a failed or malformed call is recorded (`auxiliary_failed`) and skipped; each seed records its provenance (attempt, usage, route, summary) | LEVI [`init/diversifier.py`](references/levi/levi/init/diversifier.py) | `search.init.diverse_seeds`, `search.init.count` |
 | v1 | Immediate repair: a fresh `error`/`invalid` child (committed after the latest issuance; not seeds, injections or timeouts) is sent back as a `fix` packet, at most N times per root failure (lineage, `repair_root`), optionally on a cheaper tier | PIKE's error-fixing agent ([paper](https://arxiv.org/abs/2511.16964)) | `search.repair.immediate`, `search.repair.tier` |
-| v1 | Research injection when progress stalls: the orchestrator adds literature notes and candidates (§12.4). The engine reports `research_due` in `status`; literature calls are counted as effort | DeepEvolve, GeoEvolve; LoongFlow plan → execute → summarize ([`framework/pes/pes_agent.py`](references/LoongFlow/src/loongflow/framework/pes/pes_agent.py)) | `search.research.after` |
+| v1 | Research injection when progress stalls: when `stagnation` reaches `after` (once per stagnation episode, which an improvement of the best resets; at most `max_steps`), a Headless runner pauses issuance, then (a) an auxiliary call writes a literature query from the task, the best candidate's score, feedback and a code excerpt; (b) the literature command (default `asta literature find … --mode fast`) runs as an attempt of kind `literature` with a `not_applicable` usage record; (c) an auxiliary call writes a short note with citations, added with author `research` and linked to the step's attempts. A failed stage is recorded (`research_failed`) and the run continues; an interrupt is an operator stop. `status` reports `research_due`; in-session orchestrators run the step themselves (§12.4). `run` checks the command and Asta's login without searching (exit 7). Exports do not run it | DeepEvolve, GeoEvolve; LoongFlow plan → execute → summarize ([`framework/pes/pes_agent.py`](references/LoongFlow/src/loongflow/framework/pes/pes_agent.py)) | `search.research.after` (required), `.max_steps` (2), `.command`, `.mode` (`fast`), `.timeout` (`300s`) |
 | v1 | `explore` when progress stalls, with the latest archive summary (the periodic auxiliary note; requires `search.notes.interval`) | LEVI, LoongFlow ([`agents/general_agent/planner.py`](references/LoongFlow/agents/general_agent/planner.py)) | `search.explore.after` (required), `search.explore.rate` |
 | v1 | Proposer tiers by operator (cheap message mode for `diff` and `fix`; files mode or a strong model for `rewrite`/`explore`). Headless only; a tier may not weaken the base profile | LEVI `paradigm_models`/`mutation_models` ([`config/models.py`](references/levi/levi/config/models.py)) | `[[proposer.tiers]]` |
-| v1 | Proposer ensembles: a weighted list of `{agent, model}`, optionally one model per island (needs ≥ 2 islands; excludes the bandit). Headless only | OE [`llm/ensemble.py`](references/openevolve/openevolve/llm/ensemble.py); AlphaEvolve's Flash/Pro split; QEC's three-model ensemble | `[[proposer.models]]`, `search.island_models` |
+| v1 | Proposer ensembles: a weighted list of `{agent, model}` (the agent defaults to the base proposer's), optionally one model per island (needs ≥ 2 islands; excludes the bandit). Headless only | OE [`llm/ensemble.py`](references/openevolve/openevolve/llm/ensemble.py); AlphaEvolve's Flash/Pro split; QEC's three-model ensemble | `[[proposer.models]]`, `search.island_models` |
 | v1 | Cost-aware UCB bandit over tiers or models. Reward 1 when a ranked child beats its parent (or the parent is unranked), else 0. Effort uses one unit per decision, recorded as `effort_basis`: USD when every pulled arm has a priced pull, else tokens, else attempts; a pull of unknown effort takes the largest observed value, never zero. In-flight packets count as pulls | SE `AsymmetricUCB` ([`llm/prioritization.py`](references/ShinkaEvolve/shinka/llm/prioritization.py); cost-aware by default) | `search.bandit` |
 | v1 | Exploit preset: 1 island, a small archive, ε = 0 | PIKE: one island beat three at 300 queries per task | `search.preset = "exploit"` |
 | v1 | Plan and summary per candidate; periodic run notes (auxiliary). A Headless runner pauses issuance while a summary is due, then makes the call; a failed or malformed summary is recorded (`auxiliary_failed`) and the run continues. The note records its attempt | LoongFlow ([`agents/general_agent/summary.py`](references/LoongFlow/agents/general_agent/summary.py)); SE `MetaSummarizer` ([`core/summarizer.py`](references/ShinkaEvolve/shinka/core/summarizer.py)) | `search.notes.interval` |
@@ -2322,7 +2334,7 @@ saturated, were recalled or started at the reference; they remain as examples an
 this section. Each new task's offline calibration (hand-written candidates, no models) is in
 `examples/README.md`.
 
-**`circle-packing-rect-32`**
+**`circle-packing-rect-32`** (smoke test and cross-engine comparison; not an adoption task)
 
 - **Candidate:** `pack.py` (Python, evolve-block) defines `construct() -> list[tuple[float, float, float]]`, a list
   of `(x, y, r)`.
@@ -2342,11 +2354,39 @@ this section. Each new task's offline calibration (hand-written candidates, no m
 - **Seed:** a 4 × 8 grid of equal circles (4.0); the best equal-radius hexagonal packing also scores 4.0.
 - **Offline calibration:** one local optimization reaches π ≈ 0.52, the best of 50 starts π ≈ 0.87, and a 45 s
   multistart π ≈ 0.99.
-- **Status: fails calibration (open, §19).** The pilot's native arm reached π 1.0000001 by its fourth proposal,
-  with an SLSQP multistart and basin hopping. An offline screen of n = 48–128 circles, running that program against
-  quick references, found no n where it lands in the band from a fair seed: one local optimization from a grid
-  already reaches π 0.87–0.93, and shorter time limits barely help. Recall is gone, but generic local optimization
-  solves smooth sum-of-radii packing. The task stays in the list until the operator decides (§19).
+- **Status: fails calibration, so it is a smoke and comparison task.** The pilot's native arm reached π 1.0000001
+  by its fourth proposal, with an SLSQP multistart and basin hopping. An offline screen of n = 48–128 circles,
+  running that program against quick references, found no n where it lands in the band from a fair seed: one local
+  optimization from a grid already reaches π 0.87–0.93, and shorter time limits barely help. Recall is gone, but
+  generic local optimization solves smooth sum-of-radii packing. The operator kept it, unchanged, as a smoke test
+  and a comparison with OpenEvolve and Shinka; `strip-packing-75` took its adoption slot.
+
+**`strip-packing-75`**
+
+- **Candidate:** `pack.py` (evolve-block) defines `construct(radii) -> list[tuple[float, float]]`: the centres of 75
+  circles with the given radii, the i-th centre for the i-th radius. The radii were drawn once
+  (`random.Random("strip-packing/75")`, uniform in [0.05, 0.25], three decimals) and are listed in `task.md`.
+- **Evaluation:** split mode; the child runs for at most 55 s; `repeats = 1`.
+- **Valid** iff there are exactly 75 finite pairs, every circle lies in the strip (x ≥ r, r ≤ y ≤ 1 − r) and every
+  pair is at least `r_i + r_j` apart, all within `1e-9`.
+- **Score:** the length L = max(x + r), minimize.
+- **Final:** `verify`: an independent judge with its own copy of the radii rounds the centres to a `1e-12` grid and
+  checks everything exactly in rational arithmetic, tolerance 0; the score is the exact L.
+- **Fingerprint:** the hash of the sorted (radius, rounded centre) pairs. **Product:** the rounded centres (about
+  2.3 KB, within the 4 KiB limit).
+- **Seed:** a bottom-left greedy, largest circle first: 7.769034.
+- **Reference:** best-known 7.461531680688, computed offline without models by `reference.py` (annealing over
+  bottom-left placement orders, then overlap-energy annealing at a fixed length with SLSQP compaction; 96 seeded
+  starts and 16 chains of 50,000 steps; 70 min on 16 workers; optimality not proven).
+- **Why this task:** the hard part is the arrangement, which local optimization does not find; one compaction of the
+  seed reaches π 0.03. A Heilbronn-type problem (maximize the smallest triangle) failed the offline screen: one local
+  optimization from a greedy seed reached π 0.72.
+- **Calibration history.** `strip-packing-50` came first. Offline programs in the style of the circle-packing
+  pilot predicted π 0.36–0.53, but the Sol pilot reached 0.72 with its first proposal and 0.97 by its seventh
+  (OpenEvolve 0.84). Its reference search was also weaker than the proposer's program: a better method found 5.0551
+  against the committed 5.0758, so that pilot's π is 0.87 against the better value. The proposer's own best program
+  then served as the proxy: unchanged, it reaches a median π 0.43 at n = 75 (0.36–0.47 over five runs; OpenEvolve's
+  0.31), against 0.79 at n = 50. `strip-packing-50` stays as an example.
 
 **`function-minimization-10d`**
 
@@ -2389,6 +2429,7 @@ this section. Each new task's offline calibration (hand-written candidates, no m
 - **Reference:** the generating laws with their true parameters, kind `best-known`: mean NMSE 0.000255 (the noise
   alone), score −3.593. A fitted family cannot quite reach it.
 - **Final:** fit on all development data; the same score on the further ranges.
+- **Fingerprint:** the hash of the predictions rounded to six significant digits (the fit is deterministic).
 - **Seed:** a constant (NMSE 0.526, score −0.279), so both laws start with similar error.
 - **Offline calibration** (NMSE, then π on the log scale): a degree-6 polynomial 683 (below the seed); a sum of
   exponentials 0.30–0.40 (π ≈ 0.04–0.07); a near-miss family 0.209 (π ≈ 0.12); both true families 0.0009–0.003
@@ -2407,6 +2448,9 @@ this section. Each new task's offline calibration (hand-written candidates, no m
   wrapper, §7.3): `github-copilot/gpt-6-luna`, a weaker and cheaper model than the proposer, so the prompt's quality
   matters. One call per repeat classifies all 240 messages (`batch` in `model.json` can split them); `repeats = 3`;
   mean accuracy, maximize. Evaluator usage is reported in `result.json.usage` and counted.
+- **Screening stage** (development only, so promotion can be benchmarked): stage `quick` classifies the first 5
+  messages of each intent by id (60), threshold accuracy 0.5; the ranking stage `main` classifies all 240. The final
+  has one stage.
 - **Answer contract:** a `labels` object keyed by message id; the first complete JSON object in the answer counts,
   whatever follows it. A message without a declared label counts as wrong and is reported (`unanswered`); an
   answer without a `labels` object is `invalid` with feedback.
@@ -2427,6 +2471,7 @@ this section. Each new task's offline calibration (hand-written candidates, no m
   use proposers without file access (§17.2), and the task runs under the contained evaluation profile.
 - **Score:** correct modules / 6, maximize; `target = 1` (§17.3). **Final:** none; the task is used for adoption
   only and is not in the locked final matrix.
+- **Fingerprint:** the hash of the returned configuration, so behaviour deduplication can act.
 - **Offline calibration** (simulated, 10 evaluations): random guessing π ≈ 0.32, one module at a time π ≈ 0.55,
   consistent deduction π ≈ 0.95.
 
@@ -2441,9 +2486,11 @@ this section. Each new task's offline calibration (hand-written candidates, no m
 **`parsimonious-regression-extrapolation`** (multi-objective; development)
 
 - **Data and harness:** as `symbolic-regression-extrapolation`.
-- **Objectives:** `nmse` (minimize; bounds [0, 1]) and `n_params` (minimize; bounds [1, 12]). `combine =
-  "weighted"`, weights 3 and 1. SLDAgent imposed a parameter limit through its prompt; here the trade-off is
-  explicit, and the rewritten `task.md` states it.
+- **Objectives:** `log_nmse` (log10 of the mean NMSE, as the source task's score; minimize; bounds [−4, 0]) and
+  `n_params` (minimize; bounds [1, 12]). `combine = "weighted"`, weights 3 and 1, so one parameter fewer is worth
+  about 0.12 less `log_nmse`. On the linear scale of the first pilot every reasonable fit normalized to almost 1.
+  SLDAgent imposed a parameter limit through its prompt; here the trade-off is explicit, and the rewritten
+  `task.md` states it.
 - **`N_PARAMS`:** exactly one top-level `N_PARAMS = <integer literal 1..12>` and no other binding of the name or
   dynamic name access; anything else is invalid. The trusted harness passes the declared count to the fit, so the
   objective is the number of parameters actually fitted.
@@ -2507,7 +2554,8 @@ shared proposer.
   run their full budget. Such a run counts as complete: its best-so-far curve is carried forward to the budget, and
   its measures say `stopped_at_target`. Development tasks set `target` only at the reference, where the curve
   cannot rise further.
-- **Rates:** valid rate, proposals per improvement, tokens per logical proposal, share of functional duplicates.
+- **Rates:** valid rate, proposals per improvement, tokens per logical proposal, share of functional duplicates;
+  literature calls and research notes for the research trigger.
   **Proposer effort** (proposer and auxiliary calls) and **evaluator effort** (judge and classifier calls) are
   reported separately; the effort rule (§17.4) uses proposer effort.
 - **References** record their kind (`published`, `best-known` or `theoretical`) and source; progress above 1 is
@@ -2518,11 +2566,15 @@ shared proposer.
 
 ### 17.4 Adoption rule (pre-registered; development tasks only)
 
+Revision 7 keeps this rule's thresholds but decides v1 features through the screening experiment of §17.6, which
+estimates each effect by regression over a fractional factorial instead of paired one-at-a-time replicates.
+`benchmark adopt` still applies the rule below to one-at-a-time arms.
+
 A v1 technique T becomes a default only if **all** of these hold:
 
-1. On at least 2 of the 5 single-objective development tasks (`circle-packing-rect-32`, `function-minimization-10d`,
+1. On at least 2 of the 5 single-objective development tasks (`strip-packing-75`, `function-minimization-10d`,
    `symbolic-regression-extrapolation`, `prompt-classification-12` and `k-module-6x6`; `kernel-speed` stays in the
-   final matrix only), the median over 5 replicates of `π_T − π_v0` is ≥ 0.05, **and** its 90% bootstrap confidence
+   final matrix only, and `circle-packing-rect-32` is a smoke and comparison task), the median over 5 replicates of `π_T − π_v0` is ≥ 0.05, **and** its 90% bootstrap confidence
    interval excludes 0. All five tasks are required and no other task counts.
 2. No task shows a credible regression: no 90% interval lies entirely below 0.
 3. The median valid rate drops by no more than 5 points.
@@ -2559,7 +2611,7 @@ at the matrix's proposal budget:
 Reports show each baseline arm's median π and AUC against the band. Multi-objective tasks are shown for context:
 their rule uses hypervolume, and their π is measured against the combined score's upper bound. The revision-6 tasks
 failed the band: see below. Appendix H lists the revision-7 pilots: four single-objective tasks are in the band,
-after two re-tunes; `circle-packing-rect-32` is not.
+after two re-tunes; `circle-packing-rect-32` is not, and `strip-packing-75` replaced it as an adoption task.
 
 **Revision-6 task set (superseded).** The 2026-12-13 development matrix (10 proposals, one replicate, Appendix H)
 used `circle-packing-26`, `function-minimization`, `symbolic-regression`, `prompt-classification` and `k-module`,
@@ -2579,12 +2631,98 @@ revision-6 tasks remain as examples.
 - Results with fewer than 5 replicates are labelled **exploratory** and cannot change defaults.
 - Final evaluators are **never** used for adoption.
 
+### 17.6 The feature-default experiment (pre-registered in revision 7)
+
+The one-at-a-time design of §17.4 (each technique against core v0, five paired replicates on five tasks, two models)
+needs about 900 cells: roughly 5 days at one cell at a time, and $260–280. Revision 7 replaces it, before any
+technique data, with a screening design that every cell informs. `benchmarks/design.json` holds the settings;
+`universal_evolve.design` builds the arms and applies the rules.
+
+**Models.** `github-copilot/gpt-6.1-sol` (high) decides. `github-copilot/gpt-6-luna` (high) runs the baseline and
+the engine comparison for context, and never decides.
+
+**Features, by class:**
+
+- **Generic** (eight; nothing to configure):
+  - diverse seeds (the default count, 3);
+  - immediate repair (1 per root failure);
+  - periodic notes (every 4 proposals);
+  - `explore` (after 3 stagnant proposals; it switches notes on);
+  - the exploit preset;
+  - behaviour deduplication (only on tasks with a fingerprint: `strip-packing-75`, `k-module-6x6`,
+    `symbolic-regression-extrapolation`);
+  - the research trigger (after 3; one step; Asta literature search);
+  - promotion (`top_k` 2; only on `prompt-classification-12`, the task with a screening stage).
+
+  They can become defaults.
+- **Configuration-dependent** (five): proposer tiers (`gpt-6-luna` for `diff` and `fix`), an ensemble
+  (`gpt-6.1-sol` weight 2, `gpt-6-luna` weight 1), the ensemble with cost-aware UCB, the ensemble with island
+  models, and MAP-Elites cells on task-declared descriptors (only `function-minimization-10d`, on `mean_calls`; no
+  other adoption task declares a behavioural metric). They need a second model or task descriptors, so they
+  are recommended configurations or not; they cannot be defaults.
+- **Multi-objective** (two): Pareto selection and front inspirations off.
+
+**Design** (one campaign per model; 10 proposals per cell; replicate r uses seed r and the same drawn target):
+
+| Block | Arms | Tasks | Replicates |
+|---|---|---|---|
+| Baseline | core v0 | 5 adoption tasks, `circle-packing-rect-32`, 2 multi-objective tasks | 3 (Sol), 5 (Luna) |
+| Screen | the 15 non-empty runs of a 2^(8−4) resolution-IV fraction (generators E = BCD, F = ACD, G = ABC, H = ABD); the empty run is core v0 | 5 adoption tasks | 1 (Sol only) |
+| Configurations | the five configurations; MAP-Elites only where a task declares descriptors | 5 adoption tasks | 2 (Sol only) |
+| Multi-objective | the three non-empty runs of the 2 × 2 design | 2 multi-objective tasks | 3 (Sol only) |
+| Engines | the OpenEvolve and Shinka exports (Shinka cannot take the prompt task) | 5 adoption tasks, `circle-packing-rect-32` | 3 (Sol), 5 (Luna) |
+
+In a resolution-IV fraction, every main effect is estimated from all 18 screening and baseline cells of a task and
+is clear of two-factor interactions. The same precision one at a time would need about 4 times the cells.
+
+**Analysis.** For each task and measure, ordinary least squares on the features that were active in the cell (an
+implied feature counts as active), with a term for each replicate; 90% Student-t intervals. The thresholds of
+§17.4 are kept:
+
+- **Generic features:** default on if the π effect is ≥ 0.05 with its interval above 0 on at least 2 tasks (on its
+  one task, for a feature that applies to one); no credible, material regression (interval below 0 and an effect
+  ≤ −0.02); the valid-rate effect ≥ −0.05; proposer tokens per proposal × ≤ 1.25 on every task.
+- **Efficiency features** (promotion): default on if π is non-inferior on every task it applies to (interval above
+  −0.05), with no material regression, and evaluator launches per proposal fall by ≥ 15% (interval below 0.85).
+- **Configurations:** recommended if they pass the generic rule, or are non-inferior and cut cost per proposal by
+  ≥ 15%.
+- **Multi-objective:** the §17.4 rules on hypervolume, with the same regression margin for the best combined
+  score.
+- **Completeness:** a task whose planned native cells did not all complete is not analysed; any decision that
+  needs it is `insufficient_evidence`. Nothing is imputed.
+
+The margin of −0.02 for a regression is new: at this precision, a 90% interval excludes 0 for 5% of null effects,
+which would otherwise block a feature on a negligible loss.
+
+**Limits of this design.** With 10 proposals, migration (every 25 admissions), island models and the bandit's
+learning barely act; a "stays off" for them means "no effect at this budget", not "no effect". Effects are
+averaged over the other features' settings; the locked final matrix (§17.5) then tests core v0 against core with
+all adopted defaults together, on held-out data.
+
+**Schedule and spend.** Cells run in parallel under per-model call limits (§17.2), measured as safe for bursts of
+24 `gpt-6.1-sol` and 32 `gpt-6-luna` calls; the host's free memory, not the provider, limits the number of cells
+(each call starts its own OpenCode server). The target is ≤ 6 hours and ≤ $150 for both campaigns. The planner's
+estimate from the calibration pilots' records, before any spend:
+
+| Campaign | Cells | Cells at once | Cost | Wall time | Binding constraint |
+|---|---:|---:|---:|---:|---|
+| Sol | 192 | 8 | $96 | 4.8 h | cells at once |
+| Luna (run alongside) | 95 | 4 | about $1 | 1.4 h | cells at once |
+
+The Sol estimate uses every task's own Sol pilot, `strip-packing-75` included. The planner has no Luna record of
+`strip-packing-75` and falls back to Sol's (about $10); Luna's `strip-packing-50` cells cost $0.02–0.04. Neither
+counts the features' own auxiliary calls (diverse seeds, notes, research), perhaps 10% more. Two screening
+replicates per configuration would cost about $140 for Sol and need about 6.4 hours at 8 cells, so the screen runs
+once per configuration, analysed with the main-effects model's residual degrees of freedom.
+
 ### 17.5 Locked final matrix
 
 - Run after the adoption decisions are frozen.
 - **Arms:** core v0, core with the adopted defaults, the OpenEvolve export and the Shinka export.
-- **Scope:** the five single-objective tasks other than `k-module-6x6` × 5 replicates, and the two multi-objective
-  tasks × 5 replicates (native arms and the OpenEvolve export), each finalized once.
+- **Scope:** the five single-objective tasks other than `k-module-6x6` (`strip-packing-75`,
+  `function-minimization-10d`, `symbolic-regression-extrapolation`, `prompt-classification-12` and `kernel-speed`)
+  and `circle-packing-rect-32` as a comparison, × 5 replicates; the two multi-objective tasks × 5 replicates (native
+  arms and the OpenEvolve export); each finalized once.
 - **Reported once.** Any later change to the engine or the tasks needs new final datasets, a new `dataset_version`
   and `final_exposed` bookkeeping. A global ledger (`$XDG_STATE_HOME/universal-evolve/final-ledger.json`, keyed by
   the hash of the final inputs and `task@dataset_version`) refuses a second run of the same final data from any
@@ -2673,12 +2811,9 @@ sets the cap before Phase 3.3 and 3.7.
    dataset's licence.
 5. **(Phase 3)** The judge model for the judge template, and whether judge scores may ever enter the score
    directly, rather than only gates and metrics. The bijection study suggests filters work better than scores.
-6. **(Phase 3, before technique data)** The fifth single-objective development task. `circle-packing-rect-32`
-   fails calibration (§17.1). The options are:
-   - a constructive task that local optimization does not solve, such as packing circles of fixed, unpublished
-     radii into the shortest strip, or a Heilbronn-type max–min problem, each screened offline before a pilot;
-   - or the single-objective rule on four tasks (two wins of four), with the 32-circle task kept as exploratory
-     evidence.
+6. **(Phase 3, decided in revision 7)** The fifth single-objective development task: `strip-packing-75`, chosen
+   by an offline screen against a Heilbronn-type problem and re-tuned from 50 circles after the Sol pilot;
+   `circle-packing-rect-32` stays as a smoke and comparison task (§17.1).
 
 ---
 
@@ -2985,7 +3120,15 @@ open. Evidence is in `benchmarks/packet-fix-check/`, `benchmarks/packet-fix-cont
 | The weaker classifier sometimes closes one brace too many | F: the classifier takes the first complete JSON object; the judge stays strict | §17.1, §6.6 |
 | One prompt measured 0.897 and 0.925 in two runs at 120 messages | F: 240 development messages | §17.1 |
 | `symbolic-regression-extrapolation` saturated on the linear NMSE scale (π 0.97–0.98, NMSE 0.008–0.018 against 0.001 for the true laws) | F: score log10 of the NMSE; reference the generating laws (best-known) | §17.1 |
-| `circle-packing-rect-32` saturated: π 1.0000001 by the fourth native proposal; OpenEvolve's first child also reached the reference | N: open. An offline screen of n = 48–128 found no n where the pilot's program lands in the band against a fair seed: one local optimization from a grid already reaches π 0.87–0.93 | §17.1, §19 |
+| `circle-packing-rect-32` saturated: π 1.0000001 by the fourth native proposal; OpenEvolve's first child also reached the reference | F: kept unchanged as a smoke and comparison task; `strip-packing-75` takes its adoption slot. An offline screen of n = 48–128 found no n where the pilot's program lands in the band against a fair seed: one local optimization from a grid already reaches π 0.87–0.93 | §17.1, §19 |
+| `strip-packing-50` saturated too: π 0.97 by the seventh Sol proposal (0.72 after the first); offline proxies written in the circle-packing pilot's style had predicted 0.36–0.53, and its reference search was weaker than the proposer's program | F: `strip-packing-75`, sized with the proposer's own best program as the proxy (median π 0.43) and a stronger reference search | §17.1 |
+| Tiers and models were refused at `start`, before `run` makes the proposer Headless, so every tier, ensemble, UCB and island-model arm would have failed | F: only an explicitly non-Headless proposer refuses them | §14 |
+| A stopped campaign's OpenEvolve bridge waited for its calls in flight and kept dispatching while its watched process was gone; one call kept billing after the stop | F: the bridge cancels calls in flight on a stop and checks the watched process before each dispatch; `run.sh` stops it before `import` | §7.3, §10.3, §10.4 |
+| The research trigger only reported `research_due`; nothing acted on it in an unattended `run`, so it could not be benchmarked | F: the runner runs a research step (query call, Asta literature search, note call), counting the search as effort | §5.3, §7.5, §14 |
+| `promotion` could not be benchmarked: no development task had a screening stage | F: `prompt-classification-12` screens on 60 messages before classifying all 240 | §17.1 |
+| `behavior-dedup` acted only on circle packing: no other development task reported a behaviour fingerprint | F: `k-module-6x6` (the configuration) and `symbolic-regression-extrapolation` (rounded predictions) report one; repeat-dependent tasks (`function-minimization-10d`, the prompt task) cannot | §17.1 |
+| A `proposer.models` entry required `agent`, which arms may not set, so the ensemble, island-model and UCB-over-models arms could not be expressed | F: the agent defaults to the base proposer's, as for tiers | §14 |
+| `parsimonious-regression-extrapolation` kept a linear NMSE objective, which normalizes every reasonable fit to almost 1 | F: `log_nmse`, bounds [−4, 0] | §17.1 |
 | The packet fix was checked on `k-module` (4 × 5), 5 replicates, the targets of the earlier matrix | Paired against a pre-fix control: median π gain +0.5 (90% interval [0.33, 1.0], all five positive); AUC +0.175; tokens per proposal ×1.08. Exploratory: not a technique decision | `benchmarks/packet-fix-*` |
 
 **Calibration pilots** (one replicate, 10 proposals, `github-copilot/gpt-6.1-sol` high; π of the baseline, core v0
@@ -2996,7 +3139,25 @@ in message mode, with OpenEvolve and Shinka as context):
 | `function-minimization-10d` | 0.70 | 0.66, 0.79 | in band |
 | `k-module-6x6` | 0.60 | 0.20, 0.40 | in band |
 | `symbolic-regression-extrapolation` (log score) | 0.56 | linear-scale pilot recomputed on the log scale: 0.55, 0.53 | in band |
-| `prompt-classification-12` (240 shuffled messages) | 0.37 | — | in band |
-| `circle-packing-rect-32` | 1.00 | OpenEvolve reached the reference with its first child | above band; open |
+| `prompt-classification-12` (240 shuffled messages) | 0.37; 0.32 with the screening stage | — | in band |
+| `circle-packing-rect-32` | 1.00 | OpenEvolve reached the reference with its first child | above band; smoke and comparison task |
+| `strip-packing-50` | 0.97 (0.72 after one proposal) | OpenEvolve 0.84 | above band; replaced by `strip-packing-75` |
+| `strip-packing-75` | 0.45 | OpenEvolve 0.39 | in band |
 | `budgeted-minimization-10d` (context) | 0.86 | 0.84, 0.91; hypervolume 0.75–0.83 | — |
 | `parsimonious-regression-extrapolation` (context; linear-scale pilot) | 0.17 | 0.36, 0.38; hypervolume 0.63–0.70 | — |
+
+**Luna calibration** (context; `github-copilot/gpt-6-luna` high, one replicate; π for core v0, OpenEvolve and Shinka;
+$1.03 for 23 cells, 1–25 min each):
+
+| Task | Core v0 | OpenEvolve | Shinka |
+|---|---:|---:|---:|
+| `strip-packing-50` | 0.47 | 0.17 | 0.73 |
+| `function-minimization-10d` | 0.49 | 0.44 | 0.36 |
+| `symbolic-regression-extrapolation` | 0.06 | 0.00 | 0.09 |
+| `prompt-classification-12` | 0.10 | 0.22 | — |
+| `k-module-6x6` | 0.60 | 0.20 | 0.20 |
+| `circle-packing-rect-32` (smoke) | 0.92 | 0.88 | 0.97 |
+| `budgeted-minimization-10d` (hypervolume) | 0.71 | 0.62 | 0.72 |
+| `parsimonious-regression-extrapolation` (hypervolume) | 0.14 | 0.12 | 0.13 |
+
+Luna is weaker on the regression tasks, as expected; Sol sets the band.

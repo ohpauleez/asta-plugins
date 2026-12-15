@@ -122,15 +122,106 @@ Tier and ensemble entries may set `name`, `operators`, `model`, `effort` and
 `weight` only, never the agent, billing, Headless binary, mode or profile. Anything
 else (`evaluate.*` except `evaluate.promote`, `evaluation.*`, `budget.*`,
 `proposer.model`, `proposer.headless`, `search.islands`, ...) is refused, so arms
-cannot change the evaluator, the budget or the shared proposer. `promotion` needs a
-task with a screening stage; no §17.1 task has one, so it cannot be benchmarked
-here without changing an evaluator.
+cannot change the evaluator, the budget or the shared proposer. `promotion` applies
+only to a task with a screening stage: set it for that task with `set_by_task`
+(below).
 
 Spend estimate: arms × tasks × replicates × (proposals × cost per proposal +
 evaluator model calls). `cost_usd` is the matrix's cumulative observed-cost
 threshold: each cell gets the remaining amount as its own `budget.cost_usd`, and
 unknown or missing usage stops new cells. `authorize: false` refuses live calls;
 `mode: mock` records a zero-dispatch planning matrix, not evidence.
+
+### Arms with several techniques, per-task switches and design blocks
+
+- **`techniques: [names]`** turns on several registrations in one arm. Its `set`
+  may contain only switches of the techniques it names. `technique` (one name)
+  still works as before; `benchmark run` warns when such an arm sets a switch of
+  a registration it does not name.
+- **`set_by_task: {task: [overrides]}`** adds switches for one task only, under
+  the same allowlist. Use it for MAP-Elites descriptors, which are task metrics,
+  and for promotion, which needs a screening stage.
+- **`tasks: [names]`** and **`replicates: n`** restrict an arm to some tasks and
+  to replicates 0 to n − 1. Arms share replicate seeds and drawn targets, so
+  several design blocks can share one schedule and one cost threshold.
+- Cells outside an arm's design are absent: they get no row and are never
+  `not_run`. `matrix.json` records the design (`design`), and `benchmark adopt`
+  and the publisher pass it to the adoption rule.
+- Every row records `features` (every registration, `true` when the arm names
+  it), the arm's `switches` for the task, and the manifest's `model` and `effort`.
+  Technique switches never enter the scoring identity; `evaluate.promote` is left
+  out of it as before.
+
+### Plan a campaign (no model calls)
+
+```sh
+universal-evolve benchmark estimates \
+  /tmp/opencode/phase3-calibration-v2-matrix/matrix.json \
+  /tmp/opencode/phase3-calibration-v4-matrix/matrix.json \
+  --manifest /tmp/opencode/phase3-calibration-v2.json \
+  --manifest /tmp/opencode/phase3-calibration-v4.json --out estimates.json --json
+universal-evolve benchmark plan manifest.json --estimates estimates.json --json
+```
+
+- **`benchmark estimates`** reads recorded matrices and their cells' runs. For each
+  task × arm kind × model it gives the cost, wall minutes and model-call minutes
+  per logical proposal. Call minutes are split into proposer calls (attempts,
+  bridge attempts, shim calls) and evaluator calls (launches whose result reports
+  model usage), by model.
+- A manifest passed with `--manifest` (matched by SHA-256) supplies arm kinds and
+  the model. When several matrices cover a key, the most recently started wins.
+  Technique arms and cells with unknown usage are left out.
+- **`benchmark plan`** lists the cells in start order and checks that each
+  cell's configuration loads. With estimates, it simulates the schedule as the
+  runner starts cells, under `concurrency`, the cost reservations and the call
+  pools.
+- Its `totals` give, for the `expected` and `high` estimates: cost, wall time,
+  the binding constraint (the largest lower bound: cell slots, a call pool or the
+  longest cell), cost-blocked minutes, pool use and call minutes by model. Cells
+  that would not start or would hit their cap are listed and warned about.
+- `critical_path` is the chain of cells, each started when the previous one
+  finished, that ends last. Missing estimates fall back to the same task and kind
+  with another model, then the kind on other tasks; each cell names its match.
+- Estimates scale linearly with the proposal budget. A native or OpenEvolve cell's
+  wall time scales with ceil(proposals / `cell_model_calls`). The model ignores
+  CPU contention between cells.
+
+### Run cells in parallel
+
+| Key | Meaning |
+|---|---|
+| `concurrency` | Cells at once (default 1) |
+| `cell_cost_usd` | Each cell's `budget.cost_usd`; required when `concurrency` > 1, at most `cost_usd` |
+| `max_model_calls` | Call slots: an integer (one pool for every model) or `{"default": N, "<provider/model>": M}` |
+| `cell_model_calls` | A native cell's `run --concurrency` and the OpenEvolve bridge's (default 2); Shinka makes one call at a time |
+| `order` | `manifest` (default) or `longest_first`, which needs `estimates` |
+| `estimates` | An estimates file, relative to the manifest |
+
+- **Without `cell_cost_usd`** the runner behaves as before: one cell at a time,
+  each with the remaining threshold as its cap.
+- **With it**, cells start in order. A cell starts only if observed cost plus the
+  caps of the running cells plus its own cap fits under `cost_usd`; otherwise it
+  waits for a running cell to finish. Unknown usage stops new cells at once.
+  `matrix.json` shows `in_flight` cells and `reserved_cost`.
+- A cap is a threshold, not a hard limit: calls already in flight when a cell
+  reaches it still count. The plan warns when a cell's estimate exceeds its cap.
+- **Identity.** A cell registers its scoring identity before it dispatches, so
+  two cells of one task that start together cannot both pass with different
+  identities.
+- **Call slots.** `max_model_calls` sets `UNIVERSAL_EVOLVE_CALL_SLOTS` for every
+  cell (pools under `<out>/call-slots`) and adds it to `evaluation.pass_env` in
+  every arm, so judge and classifier calls use the same pools. A call holds a slot
+  of its model's pool from just before its process starts until it exits.
+- Cells may outnumber the slots: they also evaluate, and Shinka makes one call at
+  a time. The limiter, not the cell count, enforces the call limit. Validation
+  warns only when `concurrency` × `cell_model_calls` is more than twice the
+  proposer model's pool.
+- Parallel cells share the host's CPUs. Evaluator timeouts and timing-based
+  scores (`kernel-speed`) see the load.
+- **Signals.** A signal stops every running cell's process group and waits for
+  it. Each stopped cell is measured, its spend counted, and its row recorded as
+  `failed: interrupted_cell_not_replayed` with `interrupted: true`. The matrix's
+  `interruptions` entry lists the cells. Nothing is replayed on resume.
 
 ### What the runner records
 
@@ -157,6 +248,8 @@ unknown or missing usage stops new cells. `authorize: false` refuses live calls;
   records `interruptions`. A cell directory that exists without a committed row is
   never replayed: it is measured and its spend counted whatever the threshold or
   unknown-usage state, then labelled `failed: interrupted_cell_not_replayed`.
+  A parallel campaign records its stopped cells' rows when it is signalled (see
+  above).
 - **Statuses.** `completed`, `incomplete` (budget not reached), `failed` (a step
   ran and failed), `timeout` (a step or the cell exceeded its timeout), `skipped`
   (refused before anything ran, such as an unavailable contained runtime), and
@@ -257,6 +350,10 @@ task lists only; rows for other tasks are ignored.
   or unrun replicate of either arm makes that task ineligible
   (`incomplete_replicates`): survivors are never compared on their own. Mock rows
   and final data never count.
+- **Design.** With the campaign's design, a task that either arm does not run is
+  `not_in_design`, and only the replicates both arms run are paired (fewer than
+  five is `insufficient_live_replicates`). A replicate missing inside the design
+  is still `incomplete_replicates`.
 - Aggregate `no_regression`, `valid_rate_ok` and `effort_ok` are `null` unless
   every required task was evaluated; each decision carries a generated `reason`.
 - **Statistical power.** With five replicates the 90% bootstrap interval of the
@@ -266,6 +363,32 @@ task lists only; rows for other tasks are ignored.
   and a credible regression needs five negative ones; for example
   `[-0.2, -0.2, -0.2, -0.2, 0.5]` is not a credible regression. This is the
   pre-registered rule; it is not re-tuned after seeing data.
+
+## The feature-default experiment (plan §17.6)
+
+`design.json` pre-registers the experiment that decides v1 defaults: the features and their settings, the
+2^(8−4) resolution-IV screen, the configurations, the multi-objective 2 × 2 block, the engine comparison, the
+decision rules and one campaign per model (`github-copilot/gpt-6.1-sol` decides; `github-copilot/gpt-6-luna` is
+context). It was written before any technique data; changing it after data exist breaks the pre-registration.
+
+```sh
+# A base manifest supplies tasks (paths and references), Headless, work root and authorization.
+universal-evolve benchmark design benchmarks/design.json --campaign sol --base base.json --out sol.json
+universal-evolve benchmark plan sol.json            # cells, cost, wall time; no model calls
+universal-evolve benchmark run sol.json --out sol-matrix
+universal-evolve benchmark decide sol-matrix/matrix.json --spec benchmarks/design.json --manifest sol.json
+```
+
+- `benchmark design` builds the arms: `v0` (every task, the campaign's baseline replicates), `ff-02`…`ff-16`
+  (the screen's non-empty runs; `explore` arms also switch on periodic notes), `cfg-*` (configurations), `mo-*`
+  (the multi-objective block) and the engine arms.
+- `benchmark decide` fits, per task, a least-squares model of π (and of the valid rate, proposer tokens, cost and
+  evaluator launches per proposal) on the features active in each cell plus replicate terms, with 90% Student-t
+  intervals, and applies the pre-registered rules (`default_on`, `stays_off`, `recommended`, `not_recommended`,
+  `default_turned_off`, `stays_on`, or `insufficient_evidence` when a planned cell did not complete).
+- The research arm needs `asta auth login` on the host; `run` refuses it otherwise.
+- Keep campaign directories on disk, not in a RAM-backed `/tmp`; each model call starts its own OpenCode server, so
+  free memory limits how many cells can run at once.
 
 ## Publishing development evidence
 
@@ -283,7 +406,8 @@ probes, judge validation) and the operator's total threshold come from the probe
 ledger (`universal-evolve/probe-ledger/1`, documented in the script), the matrix
 threshold from the manifest, unknown usage from the matrix, its rows and the
 ledger, and interruptions from the matrix or `--interrupted REASON`. Decisions
-name the arm whose `technique` matches each registration.
+name the arm whose `technique` matches each registration; an arm with several
+techniques matches none. Unrun cells are counted against the manifest's design.
 
 ## Locked final matrix
 
@@ -381,8 +505,24 @@ decision.
   the label-ordered inputs and the trailing brace.
 
 Plan revision 7, Appendix H, lists the results: four single-objective tasks are
-in the band, and `circle-packing-rect-32` is not. Known spend under the $30
-authorization is $21.68 plus one call of unknown cost.
+in the band, and `circle-packing-rect-32` is not.
+
+**Second batch** (the operator kept `circle-packing-rect-32` as a smoke and
+comparison task and asked for a fifth constructive task, `gpt-6-luna` runs and a
+cheaper experiment):
+
+- `pilot-2-sol` ($2.176323): `strip-packing-50` with Sol, above the band
+  (core v0 π 0.97, OpenEvolve 0.84). Its Shinka cell and the prompt cell were not
+  admitted under the per-cell cost caps.
+- `pilot-2-luna` ($1.026825 plus one failed classifier call of unknown cost):
+  every task with `gpt-6-luna`, three arms, 23 cells.
+- `repilot-3` ($0.470834): the prompt task with its screening stage, π 0.32.
+- `pilot-3-strip75` ($1.930748): `strip-packing-75`, core v0 π 0.45 and
+  OpenEvolve 0.39, in band.
+- A parallel-call probe outside any matrix ($0.0795).
+
+Known spend under the $30 authorization is $27.36 plus two calls of unknown
+cost.
 
 Banking77 provenance is in the generated `banking77/provenance.json` and
 [BANKING77.md](BANKING77.md). Keep final examples outside proposer context.

@@ -27,6 +27,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from . import slots
 from .config import work_root
 from .errors import EvolveError
 from .formats import atomic_write, dumps, loads, timestamp
@@ -390,17 +391,20 @@ def run(policy_path, argv):
             ]
             # Crash before the terminal write leaves a counted unknown attempt.
             write({"container": container})
-            begun = time.monotonic()
-            with headless.contained_environment(invocation, workspace) as env:
-                stdout, stderr, code, outcome = _execute(
-                    command,
-                    workspace,
-                    env,
-                    invocation.timeout_seconds + headless.KILL_MARGIN,
-                    container,
-                    state,
-                )
-            seconds = time.monotonic() - begun
+            # Shinka makes one call at a time; a crowded pool delays it before its
+            # own deadline starts. The slot is released once Headless has exited.
+            with slots.call_slot(invocation.model):
+                begun = time.monotonic()
+                with headless.contained_environment(invocation, workspace) as env:
+                    stdout, stderr, code, outcome = _execute(
+                        command,
+                        workspace,
+                        env,
+                        invocation.timeout_seconds + headless.KILL_MARGIN,
+                        container,
+                        state,
+                    )
+                seconds = time.monotonic() - begun
             if outcome is None:
                 message, usage = from_stdout(stdout)
                 outcome = headless._classify(
