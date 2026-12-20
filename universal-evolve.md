@@ -1,6 +1,6 @@
-# universal-evolve: implementation plan (staged hybrid), revision 7
+# universal-evolve: implementation plan (staged hybrid), revision 8
 
-**Status:** revision 7, 2026-12-13.
+**Status:** revision 8, 2026-12-19.
 
 - Revision 1 was reviewed. Appendix A maps every review finding, plus the additional findings of the follow-up analysis.
 - Revision 3 adds what the OpenEvolve and AlphaEvolve case studies teach, and corrects the Asta integration against
@@ -23,10 +23,57 @@
   they show. The development tasks are replaced by harder variants, which a calibration pilot must place in range
   before technique data are collected. AUC becomes a pre-registered secondary measure. Appendix H maps every finding
   to its resolution.
+- Revision 8 replaces the local Headless fork with upstream main at commit
+  `48168794274a237c040750bd1849cf4d57f23052`. SDK and CLI installations are pinned together; OpenCode preflight
+  checks the upstream command contract instead of fork markers, and binary replacement uses `OPENCODE_CLI_BIN`.
+  The revision-7 tasks, adoption rules and pre-registration are unchanged. Earlier records and evidence retain
+  their original runtimes; this update authorizes no live spending or locked-final runs.
 - This plan is implemented directly. §§4–10 are **normative**: they become `docs/spec.md` in the engine repository,
   and the tests in §15 check them.
 - Phases 0–3 are implemented in `asta-plugins/universal-evolve/` and are not yet accepted; the evidence ledger lists
   what remains.
+
+**Current project state (2026-12-20; feature design/rules unchanged).** The latest full engine/reference suite passes 915
+tests with six runtime-dependent skips. The selected Headless-main regression completed 52 live comparison cells
+(26 Luna and 26 repaired Sol), with complete budgets/histories and no cross-arm scoring-identity mismatch. Gemini
+4 Neon passed the judge seed/controls/traps; the evaluator-launch repair removes threaded Python preexec_fn while
+preserving resource limits and fencing. This is functional/exploratory evidence, not full phase acceptance or a
+default-changing experiment. Known aggregate reported cost is $16.897063; seven historical missing-usage attempts
+remain unknown. That regression authorization does not authorize the feature-default or locked-final study.
+
+Banking77/Luna and the fifth adoption task (`strip-packing-75`) are settled. The initial-readiness cleanup now
+centralizes defaults/pins, updates the Gemini preparer, audits a recorded local Headless patch and tests authentication
+crash cleanup. Eight fresh diagnostic cells completed at $5.104344 with no unknown usage under a new $20 threshold.
+At that point four native Sol tasks were in the 0.2–0.8 band (k-module at 0.8), but symbolic regression reached 0.0000/0.3723
+after the repaired regression's 0.0736. Diagnosis rules out evaluator-route mismatch; explicit public fit data helps
+to 0.9010/0.7831 but overcalibrated one pilot. This prompted the explicit information/threading amendment and
+confirmation below, without changing core defaults or using held-out data. See
+[cleanup](universal-evolve/docs/cleanup-status.md) and [diagnosis](universal-evolve/docs/calibration-diagnosis.md).
+
+**Subsequent pre-study amendments (2026-12-20; before feature data).** The user chose complete public fitting
+observations for every arm. Fresh `full-fit-v2` symbolic preparation embeds all observations in the immutable task
+description, fixes four restart schedules per law independently of candidate/engine/replicate IDs, and pins numerical
+libraries to one thread. Original examples remain preserved. The separately registered `gap-v3` diagnostic uses
+400 fresh observations in a 25% shorter fit window and unchanged scored windows, with fresh development noise;
+it withholds no acquired observations, uses no final data and recomputes its own generating-law noise reference.
+Fresh pilots confirm full-fit-v2 at 0.5309/0.5814/0.5634 (post-startup-fix 0.4339). The other selected baselines
+are in band; no gap/difficulty change is needed. Derived tasks inherit the amended source; feature
+generators, arms, counts, objective bounds/weights and decision rules below remain unchanged. The decision path
+now rejects missing whole arms, duplicate/unplanned cells and invalid provenance/origin, and requires estimable
+MO quality evidence. Generated study manifests remain unauthorized and retain operator limits. Asta access and a
+real literature query and research-note path pass after the sandbox mount adjustment. Final follow-up reported
+cost is $12.668537 under its separate $20 threshold, with no new unresolved model usage. The original conservatively
+flagged startup rejection remains preserved with the user-acknowledged proof that no model was dispatched; a native
+startup routing/binary fix and fresh tests pass. Short resource probes pass at 12 calls, not 8/4 cells; full joint
+cell/evaluator sustained limits remain distinct. No model job is running. See
+[pre-study readiness](universal-evolve/docs/pre-study-readiness.md); a separate additional $20 covers diagnostics,
+not the study or held-out finals.
+The registered 192-cell Sol/95-cell Luna feature study, its decisions and locked finals remain unrun. Phase 4
+research workflow/routing acceptance, independent model review, containment/long-harness gates, hosted CI and the
+repository/release split remain open. Phase 5 is a deferred extension backlog, not all a v0.1.0 prerequisite.
+See [current checklist and estimates](universal-evolve/docs/project-status.md),
+[live regression](universal-evolve/docs/live-headless-regression.md) and
+[evidence ledger](universal-evolve/docs/evidence.md). Historical review/phase dispositions below retain their dates.
 
 **Reference code.** The engines this plan borrows from, or exports to, are checked out under `references/`, which is
 not committed. Links of the form [`references/openevolve/…`](references/openevolve/) point into those checkouts.
@@ -92,7 +139,7 @@ local copies.
 | D1 | Engine location | A separate repository and package, `universal-evolve`, with CLI `universal-evolve`. When integrated with the `asta-plugins`, it is invoked through an `asta evolve` passthrough in the asta-plugins fork (`install_type = "git"`). A git passthrough installs **exactly** the tag `v<minimum_version>` ([`src/asta/utils/passthrough.py`](src/asta/utils/passthrough.py), `install_tool`), so every engine release that Asta should use bumps `minimum_version` in `asta.conf`. The CLI **must** implement `--version`: the passthrough silently skips its minimum-version check when `--version` fails (`version_meets_minimum(None, …)` returns `True`). **Until its first release** (Phases 0–1) the package is developed in `asta-plugins/universal-evolve/`; it moves to its own repository before the Phase 2 passthrough, because the passthrough builds `<install_source>@v<version>` and cannot address a subdirectory, and engine tags must not share asta-plugins' tag namespace |
 | D2 | Skills | A new `asta-evolve` bundle in the fork's marketplace, depending on `asta-tools` and `asta-flows`. The `asta-flows` dependency exists because `explain-with-theorizer` uses the local `theorize --mission-statement` that `asta-flows:run-workflow` sets up (§12.4). Because of it, `asta-flows` can never reference `asta-evolve` (that would be a cycle), so the cross-tool research workflows live in `asta-evolve`. No upstream skill edits in Phases 0–3 |
 | D3 | Default proposer | In-session when an agent is driving interactively; [Headless](https://github.com/RobertTLange/headless-cli) for `universal-evolve run` |
-| D4 | Headless access | Python SDK `headless-cli` (extra `universal-evolve[headless]`) when it can be imported, otherwise a CLI subprocess. Minimum CLI version 0.7.0. The exact option mapping is in §7.3 |
+| D4 | Headless access | Python SDK `headless-cli` (extra `universal-evolve[headless]`, Git dependency with `subdirectory=python`) and separate npm CLI built at upstream main commit `48168794274a237c040750bd1849cf4d57f23052`. SDK preferred when installed, CLI otherwise. Both still report 0.8.0; the release lacks required fixes, so versions alone are insufficient. `scripts/install-headless.py` reads the SDK pin and builds the CLI without changing global tools. The exact mapping and behavioral gate are in §7.3 |
 | D5 | Candidate kinds in v1 | `file`, `files` and `prompt`. Exporters accept single-file tasks only (§10.1) |
 | D6 | Runtime and state | Python ≥ 3.11; dependencies `click` and `jsonschema`. **SQLite is authoritative.** The open record is a set of projections that can be rebuilt from it (§5.5) |
 | D7 | First baseline | OpenEvolve: `export`, the Headless bridge and `import` (Phase 1) |
@@ -1283,22 +1330,23 @@ agent = "opencode"         # claude | codex | opencode | pi | gemini | cursor | 
 acp_agent = ""             # required for agent = "acp" unless acp_command is set
 acp_command = ""
 model = ""                 # empty uses the Headless or agent default
-effort = "high"            # low | medium | high | xhigh
+effort = "high"            # none | minimal | low | medium | high | xhigh | max | ultra
 mode = "message"           # message | files
 profile = "cooperative"    # cooperative | contained
 billing = "subscription"   # claude/codex only: subscription | api | auto
 timeout = "15m"
 concurrency = 2
 max_prompt_bytes = 0       # 0 = take it from the capability matrix
+# docker_image = "registry/image@sha256:..." # optional, contained only; full 64-hex digest
 ```
 
-**Capability matrix** (Headless 0.7.0, and the 0.7.1 fork for OpenCode v2; the preflight checks these):
+**Capability matrix** (Headless upstream main at the D4 pin; the preflight checks these):
 
 | Agent | `--allow none` | `--output-schema` | What read-only allows | Prompt transport | `--docker` | Billing policy |
 |---|---|---|---|---|---|---|
 | `claude` | Yes: local one-shot, Claude Code ≥ 2.1.299, not with `--docker` or `--session` | Yes, local one-shot | Read, Grep, Glob, LS, WebFetch, WebSearch (host-wide) | stdin | Yes | Yes |
 | `codex` | Yes: local one-shot, not with `--docker`, `--session` or `--profile` | Yes, local one-shot | Read-only sandbox plus web search | stdin | Yes | Yes |
-| `opencode` | **No** | **No** | v1: `read`, `webfetch`, `websearch`, `codesearch` allowed (host-wide); edit, bash and task denied. v2 (fork, `--standalone`): `read`, `glob`, `grep`, `webfetch`, `websearch` (host-wide); every other action, Code Mode included, denied | **argv** (≤ 120,000 bytes, below Linux's 128 KiB per-argument limit; visible in process lists) | Yes | No (native auth) |
+| `opencode` | **No** | **No** | v1: `read`, `webfetch`, `websearch`, `codesearch` allowed (host-wide); edit, bash and task denied. v2 (`--standalone`): read/glob/grep/webfetch/websearch/codesearch allowed (host-wide); default-deny permissions and matching `tool.use` policies. Higher-precedence configuration can override inline policies: this is not host isolation | **argv** (≤ 120,000 bytes, below Linux's 128 KiB per-argument limit; visible in process lists) | Yes | No (native auth) |
 | `pi`, `cursor`, `antigravity` | No | No | Agent-specific | argv | Yes | No |
 | `gemini` | No | No | Plan mode | stdin | Yes | No |
 | `acp` | No | No | Backend-specific | stdin | Yes | No |
@@ -1319,16 +1367,27 @@ configured value above an agent's limit is rejected.
 **Preflight checks:**
 
 - `headless --check`;
-- the Headless version (≥ 0.7.0) and SDK protocol;
+- the Headless version (≥ 0.8.0) and exact-integer SDK protocol 1, with successful envelopes and commands;
 - the native agent binary and its version (Claude ≥ 2.1.299 for `none`);
 - Docker availability for the contained profile;
-- OpenCode v2 needs a Headless that advertises the `opencode-v2` capability (the fork, 0.7.1). Upstream 0.7.0
-  passes v1-only flags, and v2's shared background service ignores the permissions Headless supplies, so
-  `--allow read-only` would not hold;
-- a contained OpenCode without the `opencode-docker-auth-seed` capability is recorded as API-key-only;
+- OpenCode requires the upstream-main command contract: `opencodeVersion`, a static `--title headless`, correct
+  provider/model identity (split at the first slash only), v2 `--standalone` and `model#variant` with no `--variant`,
+  `--archived` on native versions ≥2.2.6, and default-deny permissions plus matching read-only `tool.use` policies.
+  Missing contract fields fail with exit 7 and installation guidance. Released 0.8.0 lacks fixes even though its
+  version equals main's; fork `features` markers are not required or trusted;
+- upstream does not seed OpenCode's `auth.json` or host database into containers: supported API-key variables are
+  required. With `docker_image`, preflight probes that exact digest with no network, credentials or mounts and
+  derives `HEADLESS_OPENCODE_VERSION` from the image, never the host. Without an explicit image the default native
+  version is unverified (Headless constructs a v1 command); this cannot establish v2 containment acceptance;
 - `acp` has a backend;
 - `--print-command --json` for the chosen combination, with the attempt's container-name arguments (this does not
   run the agent).
+
+The preflight record includes the supported source pin, resolved CLI path and SHA-256, a build fingerprint of its
+compiled modules and package/lock metadata when discoverable, SDK version/source revision when discoverable, and
+the contract checked. Unknown installed provenance remains null; the supported pin is not a claim about an unknown
+installation. Main's effort levels are forwarded unchanged; support remains native-model-specific, never silently
+downgraded. No new backend is enabled by this dependency update.
 
 **Exact option mapping** (a tested contract):
 
@@ -1342,10 +1401,11 @@ configured value above an agent's limit is rejected.
 | JSON schema (claude or codex, message × cooperative) | `output_schema=<path>` | `--output-schema` |
 | workspace | `work_dir=` | `--work-dir` |
 | contained | `docker=True` | `--docker` |
+| `docker_image` | `docker_image=` | `--docker-image` (contained only, digest required) |
 | container name (contained) | `docker_args=["--name=<name>"]` | `--docker-arg --name=<name>` (two arguments; Headless rejects `--docker-arg=…`) |
 | `timeout` | `timeout_seconds=<int>`, `process_timeout_seconds=<timeout + 30>` | `--timeout <s>`; plus an outer kill at timeout + 30 s |
 | usage | `usage=True` → `RunResult.usage` | `--usage` (the last stdout line is JSON) |
-| `billing` | `env={"HEADLESS_BILLING": …}` (`run()` has no billing argument in v0.7.0) | `--billing <policy>` |
+| `billing` | `env={"HEADLESS_BILLING": …}` (`run()` has no billing argument at the pin) | `--billing <policy>` |
 | `acp_agent`, `acp_command` | `acp_agent=`, `acp_command=` | `--acp-agent`, `--acp-command` |
 
 **Agent environment.** Agents never inherit the variables by which a calling harness marks its session
@@ -1355,13 +1415,16 @@ gets an `opencode.json` that pins the `build` agent. Headless's permissions (`OP
 precedence over it. A contained worker runs with only the filtered environment (its own `os.environ` is replaced),
 because the SDK merges `os.environ` into any environment it is given; it stages only named authentication files
 (OpenCode v1: `.local/share/opencode/auth.json`; v2 keeps logins in its database, which is never copied). An
-operator may wrap a cooperative agent's executable with the fork's `HEADLESS_AGENT_BIN` (for example a bubblewrap
-script); Headless refuses it with `--docker`, and contained workers drop it. Headless's `run_cli` stops an agent with
+operator may replace the OpenCode binary with `OPENCODE_CLI_BIN` (or `OPENCODE_BIN`), or wrap local execution with
+`HEADLESS_EXEC_WRAPPER`/`--exec-wrapper` (for example bubblewrap). These mechanisms are distinct; an obsolete
+`HEADLESS_AGENT_BIN` fails rather than being ignored, and execution wrappers cannot combine with Docker. Contained
+workers drop host binary overrides and unrelated environment. The engine's `run_cli` stops an agent with
 SIGTERM to its process group, then SIGKILL after a 3 s grace. `run_cli` can be cancelled; a cancelled attempt is
 `cancelled`, not retried, with the usage Headless reported, else `missing`.
 
 **OpenCode no-tools wrapper.** For evaluator, judge and tool-free proposer calls on OpenCode v2 (which has no
-`--allow none`), the engine ships `templates/opencode_no_tools.py`, used as `HEADLESS_AGENT_BIN`. For `run` it starts
+`--allow none`), the engine ships `templates/opencode_no_tools.py`, used as `OPENCODE_CLI_BIN`. A shared environment
+helper preserves the underlying native binary separately and refuses recursion. For `run` it starts
 a private `opencode serve` on a port the server chooses, with a random password passed in the environment, an empty
 `XDG_CONFIG_HOME` (the data directory, which holds v2 logins, is unchanged), project and Claude Code configuration
 disabled, sharing off, and deny-everything permissions with `tool.use`, `mcp.use`, `plugin.use`, `skill.use` and
@@ -1785,8 +1848,8 @@ All Shinka paths below are relative to [`references/ShinkaEvolve/`](references/S
   - `evo.max_api_costs` only if `--shinka-max-api-costs` is given explicitly (Shinka's own semantics; documented).
 - `shim.toml` (the policy) and `export.json`.
 - `run.sh`: sets `SHINKA_HEADLESS_COMMAND="universal-evolve shim headless --policy <export>/shim.toml --"` and
-  `SHINKA_HEADLESS_TIMEOUT` = the proposer timeout + 305 s (Headless's 30 s kill margin, 240 s for the shim's
-  preflight, and 35 s for shutdown), recorded in `export.json`.
+`SHINKA_HEADLESS_TIMEOUT` = the proposer timeout + 365 s (Headless's 30 s kill margin, 300 s for the shim's
+  preflight including the optional image probe, and 35 s for shutdown), recorded in `export.json`.
 
 **Refusals at export:** a Headless proposer without `budget.cost_usd > 0` unless `--no-cost-limit` (exit 7, recorded
 in `export.json` and the policy); `--mo-features`, Claude with `billing = "api"`, and the task kinds in §10.1 (exit 3).
@@ -1849,7 +1912,7 @@ generations.
 ### 10.7 Fidelity checks (release gates)
 
 A required CI job, `compat`, runs on release tags and is optional on pull requests. It installs **pinned** OpenEvolve
-(`e833158b…`) and Shinka (`9de6a246…`), the commits under `references/` (Appendix D), plus Headless 0.7.0, and
+(`e833158b…`) and Shinka (`9de6a246…`), the commits under `references/` (Appendix D), plus Headless main at D4's pin, and
 checks:
 
 1. **Configuration.** Generated configurations load in each engine's own loader. OpenEvolve's loader drops unknown
@@ -1867,6 +1930,13 @@ checks:
    `import` recomputes equals the native front on a fixed candidate set.
 
 A release claims support only for the versions in this matrix.
+
+Revision 8 adds the real pinned main CLI and SDK contract tests to this gate. Stub native agents exercise every
+supported mode/profile combination, expanded efforts, provider identity, version-probe failure, wrapper replacement,
+timeouts and usage without model spending. Real OpenCode v2 is checked against a local mock provider for no-tools
+isolation and cleanup. Docker command-printing stubs are not containment evidence. The reusable
+`.github/workflows/evolve.yml` installs the pinned dependencies, is required by `tests-ok`, and runs on release tags;
+missing Headless/OpenCode/reference engines fail instead of silently skipping these required checks.
 
 ---
 
@@ -2194,7 +2264,7 @@ injection, and a permanent regression test for every counterexample.
 | A3 | SQLite's transactional guarantees under WAL with `synchronous=FULL` |
 | A4 | Wall clocks are roughly synchronized; leases and claim TTLs are far larger than the skew |
 | A5 | The contained runtime (bubblewrap, Podman, Docker) enforces the mounts and namespaces it is given |
-| A6 | Headless 0.7.0 behaves as documented and as pinned in §7.3; checked by the compat tests |
+| A6 | Headless main at the D4 commit behaves as documented in §7.3; checked by real CLI/SDK and compat tests, not just its unchanged 0.8.0 version |
 | A7 | Fairness: workers keep running unless killed, and a crashed worker's claim becomes stale after `claim_ttl` |
 
 ### 15.2 Properties
@@ -2696,9 +2766,10 @@ learning barely act; a "stays off" for them means "no effect at this budget", no
 averaged over the other features' settings; the locked final matrix (§17.5) then tests core v0 against core with
 all adopted defaults together, on held-out data.
 
-**Schedule and spend.** Cells run in parallel under per-model call limits (§17.2), measured as safe for bursts of
+**Historical schedule and spend (revision-7 sizing, retained).** Cells run in parallel under per-model call limits (§17.2), measured as safe for bursts of
 24 `gpt-6.1-sol` and 32 `gpt-6-luna` calls; the host's free memory, not the provider, limits the number of cells
-(each call starts its own OpenCode server). The target is ≤ 6 hours and ≤ $150 for both campaigns. The planner's
+(each call starts its own OpenCode server). The historical target was ≤ 6 hours and ≤ $150 for both campaigns; it
+is not a current makespan guarantee or spending authorization. The planner's
 estimate from the calibration pilots' records, before any spend:
 
 | Campaign | Cells | Cells at once | Cost | Wall time | Binding constraint |
@@ -2711,6 +2782,21 @@ The Sol estimate uses every task's own Sol pilot, `strip-packing-75` included. T
 counts the features' own auxiliary calls (diverse seeds, notes, research), perhaps 10% more. Two screening
 replicates per configuration would cost about $140 for Sol and need about 6.4 hours at 8 cells, so the screen runs
 once per configuration, analysed with the main-effects model's residual degrees of freedom.
+
+**Updated operational estimate (2026-12-20; no model calls).** The complete Luna/repaired Sol regression records
+give baseline estimates of $106.46 for 192 Sol cells and $4.73 for 95 Luna cells (about $111.19 total before
+feature-specific calls), with 45.92/9.99 cell-hours of work. Simulated Sol/Luna times are 23.15/5.26 h at 2/2 cells,
+11.57/5.26 h at 4/2, and 5.75/2.50 h at 8/4. Practical overlapping-study allowances are 35–45 h, 18–24 h and 9–12 h
+respectively; 8/4 requires a joint current-main memory/call-limit soak. Separate simulations do not account for
+additional contention between campaigns. Each estimate key has only one observation, so `expected` and `high`
+coincide, not a confidence interval. Feature auxiliary/research work and scheduling/setup variation need margins.
+Calibration is estimated at one to two working days plus 2–4 h of live pilot allowance, with another day possible
+for substantive debugging; effect analysis/reporting needs 2–4 focused hours. The all-five-task baseline pilot has
+14 supported cells, a 1.87 h point estimate at two cells at once and about $7.68 before retunes. These estimates do
+not change the registered features, arms, replicates or decision rules and do not authorize any spending. Re-run
+the planner on final calibrated task versions. Full assumptions and snapshot:
+[project-status.md](universal-evolve/docs/project-status.md),
+[planning-2026-12-20.json](universal-evolve/benchmarks/planning-2026-12-20.json).
 
 ### 17.5 Locked final matrix
 
@@ -2738,7 +2824,7 @@ sets the cap before Phase 3.3 and 3.7.
 | Cooperative mode is mistaken for confidentiality | Profiles are stated everywhere; skills and reports say "no confidentiality"; canary tests document the limits |
 | Reward hacking by candidates | Split templates, contained evaluation, the adversarial suite, snapshot verification; held-out results only after sealing |
 | Budget and accounting errors under concurrency | Model-checked protocol, a differential reference model, fault injection |
-| Headless changes (0.7.0 was published 2026-12-08) | Pinned versions; capability preflight; `compat` gate; SDK optional with a CLI fallback |
+| Headless changes, and main/release sharing version 0.8.0 | SDK and CLI at one immutable main commit; behavioral preflight, installed provenance and build fingerprints; real CLI/SDK and `compat` gates. SDK optional, CLI fallback only when absent. Upstream's locked dependency audit remains evidence debt, not permission to change the pin |
 | OpenCode prompt-size limit and prompts visible in process lists | Cap at 120,000 bytes; files mode or another agent for larger packets; cooperative-only exposure documented |
 | Project configuration contaminating proposers | Workspaces outside project trees; effective configuration recorded |
 | Paid fallback billing | `subscription` by default; exit 78 handled; consent rule in the skills |
@@ -2795,22 +2881,29 @@ sets the cap before Phase 3.3 and 3.7.
 | 19 | What environment do launches get? | A frozen minimal one, plus `pass_env` (D23, §4.3) |
 | 20 | Where does the package live before release? | In `asta-plugins/universal-evolve/` until the first release, then its own repository (D1) |
 
-**Remaining** (decide before the phase noted):
+**Decision status (updated 2026-12-20):**
 
 1. **(Phase 1)** Repository host and name for the move (D1); PyPI later? (The passthrough `install_type` is "git" now,
    "pypi" later; with "git", every release needs an `asta.conf` bump, D1.)
-2. **(Phase 0)** Default contained runtime when several are installed: Podman, Docker or bubblewrap.
-3. **(Phase 3)** The prompt-classification dataset and evaluator model; benchmark spend caps. Revision 7 records
-   twelve Banking77 intents with `github-copilot/gpt-6-luna` as the classifier (§17.1); the caps of later campaigns
-   stay with the operator.
+2. **(Phase 0, resolved implementation preference)** Bubblewrap first, then Podman and Docker when no runtime is
+   explicitly chosen. Missing runtime tests and portable contained authentication remain acceptance debt, not an
+   unresolved preference or permission to fall back to cooperative.
+3. **(Phase 3, dataset/model resolved)** Twelve Banking77 intents with `github-copilot/gpt-6-luna` as classifier
+   (§17.1). New calibration, feature-study and final-matrix caps still require explicit operator authorization;
+   old pilot/regression approvals and displayed sizing values do not authorize those studies.
 4. **(Phase 3)** Whether to add a real-data development task built on SLDBench
    ([`references/openevolve/examples/sldbench/`](references/openevolve/examples/sldbench/)), after checking the
    dataset's licence.
-5. **(Phase 3)** The judge model for the judge template, and whether judge scores may ever enter the score
-   directly, rather than only gates and metrics. The bijection study suggests filters work better than scores.
+5. **(Phase 3, judge choice/preparation resolved)** The user-selected Gemini 4 Neon passed live
+   judge controls/traps after Kimi access failed. The preparer now defaults to Gemini with explicit
+   model/agent/effort/timeout overrides and fresh model/runtime fingerprints; serial live controls passed again.
+   See [initial-readiness cleanup](universal-evolve/docs/cleanup-status.md). Judges remain gates/metrics under the
+   current contract, not direct ranking scores; changing that would be a separate design decision.
 6. **(Phase 3, decided in revision 7)** The fifth single-objective development task: `strip-packing-75`, chosen
    by an offline screen against a Heilbronn-type problem and re-tuned from 50 circles after the Sol pilot;
-   `circle-packing-rect-32` stays as a smoke and comparison task (§17.1).
+   `circle-packing-rect-32` stays as a smoke and comparison task (§17.1). Current calibration is still open on
+   native symbolic regression (π 0.0736), not on the identity of the fifth task. Any retuned version is recorded and
+   pre-registered before technique data; the feature-design thresholds/generators remain unchanged.
 
 ---
 
@@ -2979,7 +3072,7 @@ and 13 commits behind respectively).
 
 | Source | Where | Used for |
 |---|---|---|
-| Headless 0.7.0 | <https://github.com/RobertTLange/headless-cli> | Proposers (§7.3), bridge and shim (§10.3, §10.5) |
+| Headless upstream main `48168794274a237c040750bd1849cf4d57f23052` (2026-12-16; still reports 0.8.0) | <https://github.com/RobertTLange/headless-cli> (SDK under `python/`, CLI separate npm build) | Proposers (§7.3), bridge and shim (§10.3, §10.5); historical records retain their older versions |
 | IBM QEC code discovery | <https://github.com/qiskit-community/qcode-discovery>; arXiv:2606.02418 | Appendix B.1, C |
 | ADRS | <https://github.com/UCB-ADRS/ADRS>; arXiv:2510.06189 | Appendix B.1, C |
 | GEAK-OpenEvolve | `AMD-AGI/GEAK-agent`, branch `geak-openevolve` (no longer available; a mirror is at <https://github.com/xiaofei-zheng/GEAK/tree/geak-openevolve>) | Appendix B.1 |

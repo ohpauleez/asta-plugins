@@ -23,15 +23,18 @@ repository.
 
 ## Status
 
-**Phases 0–3 development build: not released, not fully accepted, and not security-certified.**
+**2026-12-20: Phases 0–3 functionality is largely implemented; not released, not fully accepted, and not
+security-certified.** See [current project status and estimates](docs/project-status.md) for the remaining work.
 
 What works:
 
 - task scaffolds (`python-function`, `external` in C, Rust, Go or Java, `model-discovery`, `prompt`) and validation,
   including the hostile-candidate suite (`validate --adversarial`);
-- five example tasks from plan §17.1 in [examples/](examples/README.md), each with negative controls and traps;
+- versioned development tasks and superseded examples in [examples/](examples/README.md), with their controls,
+  traps and evaluator limitations documented there;
 - seeds, the ask/tell loop, injected candidates and research notes, and a deterministic mock proposer;
-- cooperative and contained evaluation (bubblewrap and Podman tested; Docker built but untested);
+- cooperative and contained evaluation (current bubblewrap checks pass; earlier Podman evidence is retained,
+  but current missing-runtime tests are not acceptance evidence; Docker construction is not runtime acceptance);
 - verification, sealing, finalization and forks;
 - reports (with a best-so-far curve and an optional plot) and the open record;
 - a Headless support library (capability matrix, preflight, option mapping, billing, usage and retries), tested
@@ -48,15 +51,27 @@ What works:
   outputs are gates/metrics, never fitness;
 - manifest-driven development comparisons with cost accounting and pre-registered adoption analysis.
 
-Experimental techniques stay off: fewer than five live replicates cannot establish adoption. A one-replicate
-development matrix ran in full (exploratory; see `benchmarks/DEV_REPORT.md`). Its tasks proved too easy, so plan
-revision 7 replaced them with harder variants and calibration pilots (`benchmarks/calibration/`); one task is still
-open. The locked final matrix has not been authorized or run. See [docs/phase3.md](docs/phase3.md) and
-[benchmarks/](benchmarks/README.md) for scope, limitations and evidence.
+Experimental techniques remain off until the registered feature-default study supports adoption. The current
+study uses §17.6's fractional-factorial/configuration/multi-objective design, not five replicates of every
+one-at-a-time technique; the separate `benchmark adopt` rule still requires five paired replicates. The latest
+52-cell comparisons are exploratory and do not establish adoption. `strip-packing-75` is the fifth adoption task;
+the original native symbolic regression missed calibration (Sol π ≈ 0.074). The subsequent explicitly amended
+full-fit-v2 suite now confirms calibration on this runtime; original examples and diagnostic records remain preserved.
+See [completed pre-study readiness](docs/pre-study-readiness.md) for the decision guards, fixed-fitting/threading
+policies, current baselines, technical-path checks and remaining study authorization/resource gates.
+The feature-default and locked final matrices have not been authorized or run. See [project-status.md](docs/project-status.md)
+and [benchmarks/](benchmarks/README.md). Older [phase3.md](docs/phase3.md) results retain their historical context.
 
 The defects found by the reviews of Phases 0, 2 and 3, and by the development matrix, have been fixed (plan
 revisions 4–7). [docs/evidence.md](docs/evidence.md)
 records what has been tested, and what still blocks a release.
+
+A [live Headless-main regression](docs/live-headless-regression.md) completed all 52 selected comparison cells
+(Luna and repaired Sol, native/OpenEvolve/Shinka where supported), with complete histories and no cross-arm scoring
+identity mismatches. It also passed Gemini judge controls/traps. The first Sol attempt exposed a threaded evaluator
+launch stall; resource limits now run inside the trusted registration gate instead of Python preexec_fn, and the
+repaired cohort completed. These are one-replicate exploratory results, not full phase acceptance or a superiority
+claim; historical missing-cost attempts remain explicit.
 
 ## Quick start
 
@@ -105,7 +120,10 @@ Configure `[proposer]` with `kind = "headless"` (message mode by default) or `ki
 `run` also accepts `--agent`, `--model`, `--effort`, `--mode`, `--profile`, `--billing` and `--concurrency`.
 An in-session run needs `--proposer`, and a Headless run needs `budget.cost_usd` or `--no-cost-limit`.
 It prefers the optional Headless Python SDK, falling back to the CLI only when that SDK is absent.
-OpenCode v2 needs the Headless fork 0.7.1 (see [docs/integration.md](docs/integration.md)).
+Install the SDK with `[headless]` and build the separate CLI with
+`python3 scripts/install-headless.py` (Node.js 22+ and npm). Both use the immutable upstream main pin
+`48168794274a237c040750bd1849cf4d57f23052`; released `0.8.0` is insufficient despite sharing the same version.
+OpenCode preflight checks the actual main command contract, not fork markers. See [docs/headless.md](docs/headless.md).
 Every physical call consumes an attempt before launching; prompts, raw responses and normalized usage are
 published under `attempts/a-*/`. Every tell also records a safe raw submission before restoring protected bytes.
 Parse failures are never retried. Cost is counted once per attempt, including failures with reported usage.
@@ -144,8 +162,9 @@ proposers (subagents) are always cooperative. A packet's instructions are not a 
 
 ```sh
 .venv/bin/pip install -e '.[dev,headless,plot,examples]'
-.venv/bin/pip install ../references/openevolve   # OpenEvolve at the pinned commit, for tests/compat
-.venv/bin/python -m pytest            # about 250 tests; UE_MODEL_HISTORIES=300 makes it faster
+.venv/bin/pip install 'openevolve @ git+https://github.com/algorithmicsuperintelligence/openevolve.git@e833158b1732a8cbad19eb1893212495ef9ff194'
+.venv/bin/pip install 'shinka-evolve @ git+https://github.com/SakanaAI/ShinkaEvolve.git@9de6a24642f91367ed25af3b3b91619610bbe28d'
+.venv/bin/python -m pytest            # latest full local suite: 915 passed, 6 runtime-dependent skips
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 python3 scripts/snapshot-spec.py --check   # docs/spec.md must match the plan
 python3 scripts/sync-examples.py --check   # the examples' harness copies must match the package
@@ -156,7 +175,8 @@ python3 scripts/check-model.py --download  # TLC, small configuration; --full fo
 ```
 
 Tests that need a runtime skip when it is missing: bubblewrap, Podman with the pinned images, `rustc`, NumPy and
-SciPy, and OpenEvolve (`tests/compat`; the CI `compat` job sets `UE_REQUIRE_COMPAT=1`, so there it fails instead).
+SciPy, and reference engines (`tests/compat`; `.github/workflows/evolve.yml` sets `UE_REQUIRE_COMPAT=1`, so missing
+required engines fail instead). Its required CLI/SDK/OpenCode checks also cannot silently skip.
 A skipped test is never containment evidence. Podman tests keep their files in `.scratch/`, because a Podman
 service may not see this process's `/tmp`.
 
@@ -164,7 +184,15 @@ service may not see this process's `/tmp`.
 
 | Document | Contents |
 |---|---|
+| [docs/project-status.md](docs/project-status.md) | Current state, remaining gates, calibration and feature-study time estimates |
+| [docs/cleanup-status.md](docs/cleanup-status.md) | Initial-readiness cleanup, audited local Headless patch, judge update and explicitly deferred gates |
+| [docs/pre-study-readiness.md](docs/pre-study-readiness.md) | Fail-closed decision guards, complete provenance, explicit task policies and follow-up readiness checks |
+| [benchmarks/pre-study-readiness-2026-12-20.json](benchmarks/pre-study-readiness-2026-12-20.json) | Completed follow-up calibration, technical/resource evidence and cumulative accounting |
+| [docs/calibration-diagnosis.md](docs/calibration-diagnosis.md) | Fixed-seed evaluator/fitting analysis, fresh symbolic diagnostics and strip-packing resource findings |
+| [benchmarks/calibration-diagnosis-2026-12-20.json](benchmarks/calibration-diagnosis-2026-12-20.json) | Compact completed diagnostic results, model-call counts and accounting |
+| [docs/live-headless-regression.md](docs/live-headless-regression.md) | Completed Luna/repaired Sol comparisons, judge checks, cost and launch repair |
 | [docs/integration.md](docs/integration.md) | Writing tasks and evaluators, driving a search, reading results |
+| [docs/headless.md](docs/headless.md) | Pinned SDK/CLI installation, wrapper migration and zero-spend checks |
 | [docs/cli.md](docs/cli.md) | Command reference and exit codes |
 | [docs/spec.md](docs/spec.md) | The normative formats and protocols (generated from the plan; the target, not a status report) |
 | [docs/evidence.md](docs/evidence.md) | What has been tested, and the remaining release blockers |

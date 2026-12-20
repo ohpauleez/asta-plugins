@@ -1,0 +1,14 @@
+{
+  "openevolve": {
+    "distribution": "openevolve",
+    "version": "0.4.1",
+    "repository": "https://github.com/algorithmicsuperintelligence/openevolve.git",
+    "revision": "e833158b1732a8cbad19eb1893212495ef9ff194"
+  },
+  "shinkaevolve": {
+    "distribution": "shinka-evolve",
+    "version": "0.0.8",
+    "repository": "https://github.com/SakanaAI/ShinkaEvolve.git",
+    "revision": "9de6a24642f91367ed25af3b3b91619610bbe28d"
+  }
+}

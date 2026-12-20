@@ -1,6 +1,6 @@
 """Shared Headless support for the bridge (Phase 1.2) and the proposer (Phase 2.3).
 
-Plan §7.3. Everything here is checked against Headless 0.7.0:
+Plan §7.3. Checked against the immutable upstream main pin in pyproject.toml:
 
 - the capability matrix and the allowed mode × profile combinations;
 - preflight: the version, the SDK protocol, ``--check`` and ``--print-command --json``;
@@ -15,38 +15,42 @@ Nothing here runs a model by itself: callers decide when to spend.
 import json
 import os
 import re
+import secrets
+import shlex
+import shutil
 import signal
 import subprocess
+import sys
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .. import headless_usage, slots
+from .. import defaults, headless_runtime, headless_usage, slots
 from ..errors import EvolveError
 from ..formats import duration
 
-MINIMUM_HEADLESS = (0, 7, 0)
-SDK_PROTOCOL = 1
-# Fork features (Headless 0.7.1 fork) advertised by `headless capabilities`.
-OPENCODE_V2_FEATURE = "opencode-v2"
-OPENCODE_AUTH_SEED_FEATURE = "opencode-docker-auth-seed"
+MINIMUM_HEADLESS = defaults.HEADLESS_MINIMUM
+SDK_PROTOCOL = defaults.HEADLESS_PROTOCOL
+EFFORTS = defaults.EFFORTS
+OPENCODE_CONTRACT = "upstream-main-opencode/1"
 # Claude Code accepts --allow none (no tools) from this version on.
 MINIMUM_CLAUDE_FOR_NONE = (2, 1, 299)
 # Linux limits one argument to 128 KiB; argv agents get the prompt as one.
-ARGV_PROMPT_BYTES = 120_000
+ARGV_PROMPT_BYTES = defaults.ARGV_PROMPT_BYTES
 # A practical budget for prompts sent on stdin, about 100k tokens.
-STDIN_PROMPT_BYTES = 400_000
+STDIN_PROMPT_BYTES = defaults.STDIN_PROMPT_BYTES
 BILLING_UNAVAILABLE = 78
 PREFLIGHT_FAILED = 7
 # The outer kill fires this long after Headless's own --timeout.
-KILL_MARGIN = 30
+KILL_MARGIN = defaults.KILL_MARGIN_SECONDS
 # Headless escalates its agent's group from SIGTERM to SIGKILL after 1 s and
 # finishes after 2 s; wait longer before killing Headless itself.
-TERM_GRACE = 3
+TERM_GRACE = defaults.TERM_GRACE_SECONDS
 # How often a cancellable call checks its cancellation.
 CANCEL_POLL = 0.2
+_IMAGE_VERSIONS = {}
 
 
 @dataclass(frozen=True)
@@ -121,6 +125,7 @@ class Invocation:
     prompt_bytes: int
     acp_agent: str | None = None
     acp_command: str | None = None
+    docker_image: str | None = None
     notes: tuple[str, ...] = field(default=())
 
 
@@ -130,7 +135,7 @@ def _refuse(reason: str):
 
 def plan(proposer: dict, *, trust_local: bool = False) -> Invocation:
     """Resolve ``[proposer]`` to an allowed combination, or refuse with exit 7."""
-    agent = proposer.get("agent", "opencode")
+    agent = proposer.get("agent", defaults.HEADLESS["agent"])
     if agent not in CAPABILITIES:
         _refuse(f"unknown_headless_agent: {agent}")
     capability = CAPABILITIES[agent]
@@ -173,6 +178,13 @@ def plan(proposer: dict, *, trust_local: bool = False) -> Invocation:
     requested = proposer.get("max_prompt_bytes") or 0
     if requested > limit:
         _refuse(f"max_prompt_bytes_above_{capability.prompt}_limit: {limit}")
+    if proposer.get("effort") and proposer["effort"] not in EFFORTS:
+        _refuse("unsupported_reasoning_effort: " + proposer["effort"])
+    image = proposer.get("docker_image") or None
+    if image and not docker:
+        _refuse("docker_image_requires_contained_profile")
+    if image and not re.fullmatch(r"[^\s]+@sha256:[0-9a-f]{64}", image):
+        _refuse("docker_image_must_be_pinned_by_digest")
     return Invocation(
         agent=agent,
         mode=mode,
@@ -183,10 +195,13 @@ def plan(proposer: dict, *, trust_local: bool = False) -> Invocation:
         billing=billing,
         model=proposer.get("model") or None,
         effort=proposer.get("effort") or None,
-        timeout_seconds=max(1, round(duration(proposer.get("timeout", "15m")))),
+        timeout_seconds=max(
+            1, round(duration(proposer.get("timeout", defaults.PROPOSER["timeout"])))
+        ),
         prompt_bytes=requested or limit,
         acp_agent=proposer.get("acp_agent") or None,
         acp_command=proposer.get("acp_command") or None,
+        docker_image=image,
         notes=tuple(notes),
     )
 
@@ -217,9 +232,43 @@ def strip_harness(base) -> dict:
 def environment(invocation: Invocation, base: dict | None = None) -> dict:
     """The agent's environment. Billing goes through HEADLESS_BILLING (the SDK has no argument)."""
     env = strip_harness(os.environ if base is None else base)
+    if env.get("HEADLESS_AGENT_BIN"):
+        _refuse(
+            "obsolete_HEADLESS_AGENT_BIN: use OPENCODE_CLI_BIN for binary replacement or HEADLESS_EXEC_WRAPPER for containment"
+        )
+    if invocation.docker and env.get("HEADLESS_EXEC_WRAPPER"):
+        _refuse("HEADLESS_EXEC_WRAPPER_cannot_be_used_with_docker")
     env.pop("HEADLESS_BILLING", None)
     if invocation.billing:
         env["HEADLESS_BILLING"] = invocation.billing
+    if invocation.docker and invocation.agent == "opencode":
+        env.pop("HEADLESS_OPENCODE_VERSION", None)
+        if invocation.docker_image:
+            env["HEADLESS_OPENCODE_VERSION"] = _image_version(
+                invocation.docker_image, env
+            )
+    return env
+
+
+def no_tools_environment(base: dict, wrapper: Path) -> dict:
+    """Replace OpenCode's binary, keeping the real binary distinct from the wrapper."""
+    if base.get("HEADLESS_AGENT_BIN"):
+        _refuse(
+            "obsolete_HEADLESS_AGENT_BIN: use OPENCODE_CLI_BIN or HEADLESS_EXEC_WRAPPER"
+        )
+    env = dict(base)
+    native = (
+        env.get("UNIVERSAL_EVOLVE_OPENCODE_BIN")
+        or env.get("OPENCODE_CLI_BIN")
+        or env.get("OPENCODE_BIN")
+        or shutil.which("opencode", path=env.get("PATH"))
+    )
+    if native and Path(native).resolve() == wrapper.resolve():
+        _refuse("opencode_no_tools_wrapper_recursion")
+    if native:
+        env["UNIVERSAL_EVOLVE_OPENCODE_BIN"] = native
+    env.pop("OPENCODE_BIN", None)
+    env["OPENCODE_CLI_BIN"] = str(wrapper)
     return env
 
 
@@ -233,8 +282,8 @@ def prepare_workspace(invocation: Invocation, workspace: Path):
 
 # Headless mounts .config/opencode as a whole. It may contain service credentials,
 # plugins or unrelated secrets, so never seed a container with the real directory.
-# OpenCode v1 keeps provider logins in its XDG data directory; Headless seeds that
-# file only with the fork's opencode-docker-auth-seed feature. OpenCode v2 keeps
+# OpenCode v1 keeps provider logins in its XDG data directory, but that file
+# is not seeded by the pinned upstream CLI. OpenCode v2 keeps
 # them in its database, which is never copied.
 AUTH_FILES = {
     "claude": (".claude/.credentials.json", ".claude/auth.json"),
@@ -256,57 +305,85 @@ def contained_environment(invocation, workspace, base=None):
     if not invocation.docker:
         yield env
         return
+    with TemporaryDirectory(prefix=".ue-auth-", dir=workspace.parent) as temporary:
+        with staging_guardian(Path(temporary)):
+            yield _stage_environment(invocation, Path(temporary), env)
+
+
+@contextmanager
+def staging_guardian(home):
+    """A private pipe outlives abrupt owner death, without inheriting credentials."""
+    script = Path(__file__).resolve().parents[1] / "templates/auth_cleanup.py"
+    guardian = subprocess.Popen(
+        [sys.executable, "-I", str(script), str(home)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        start_new_session=True,
+        env={"PATH": os.defpath},
+    )
+    try:
+        if guardian.stdout.readline() != b"ready\n":
+            raise EvolveError("authentication_cleanup_guardian_unavailable")
+        yield
+    finally:
+        guardian.stdin.close()
+        guardian.stdout.close()
+        try:
+            guardian.wait(timeout=10)
+        except subprocess.TimeoutExpired as exc:
+            # Never kill the guardian and leave credentials behind silently.
+            raise EvolveError("authentication_cleanup_guardian_timeout") from exc
+        if guardian.returncode:
+            raise EvolveError("authentication_cleanup_guardian_failed")
+
+
+def _stage_environment(invocation, home, env):
+    """Called only after the cleanup guardian acknowledges ownership."""
     from ..formats import read_regular
 
-    with TemporaryDirectory(prefix=".ue-auth-", dir=workspace.parent) as temporary:
-        source = Path(env.get("HOME", str(Path.home())))
-        home = Path(temporary)
-        home.chmod(0o700)
-        for relative in AUTH_FILES.get(invocation.agent, ()):
-            try:
-                data = read_regular(source, relative, 1048576)
-            except (OSError, EvolveError):
-                continue
-            destination = home / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(data)
-            destination.chmod(0o600)
-        for key in list(env):
-            if key.startswith(("XDG_", "OPENCODE_")) or key in {
-                "CODEX_HOME",
-                "CLAUDE_CONFIG_DIR",
-                "PI_CODING_AGENT_HOME",
-                "GEMINI_HOME",
-                "AWS_PROFILE",
-                "GOOGLE_APPLICATION_CREDENTIALS",
-            }:
-                env.pop(key, None)
-        # Retain front-end transport settings and only this agent's credentials.
-        credentials = {
-            "claude": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
-            "codex": {"OPENAI_API_KEY"},
-            "opencode": {
-                "GITHUB_TOKEN",
-                "GH_TOKEN",
-                "OPENAI_API_KEY",
-                "ANTHROPIC_API_KEY",
-            },
-            "gemini": {"GEMINI_API_KEY", "GOOGLE_API_KEY"},
-        }.get(invocation.agent, set())
-        keep = credentials | {
-            "PATH",
-            "HOME",
-            "LANG",
-            "HEADLESS_BILLING",
-            "DOCKER_HOST",
-            "CONTAINER_HOST",
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "NO_PROXY",
-        }
-        env = {key: value for key, value in env.items() if key in keep}
-        env["HOME"] = str(home)
-        yield env
+    source = Path(env.get("HOME", str(Path.home())))
+    home.chmod(0o700)
+    for relative in AUTH_FILES.get(invocation.agent, ()):
+        try:
+            data = read_regular(source, relative, 1048576)
+        except (OSError, EvolveError):
+            continue
+        destination = home / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        destination.chmod(0o600)
+    for key in list(env):
+        if key.startswith(("XDG_", "OPENCODE_")) or key in {
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "PI_CODING_AGENT_HOME",
+            "GEMINI_HOME",
+            "AWS_PROFILE",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+        }:
+            env.pop(key, None)
+    credentials = {
+        "claude": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
+        "codex": {"OPENAI_API_KEY"},
+        "opencode": {"GITHUB_TOKEN", "GH_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"},
+        "gemini": {"GEMINI_API_KEY", "GOOGLE_API_KEY"},
+    }.get(invocation.agent, set())
+    keep = credentials | {
+        "PATH",
+        "HOME",
+        "LANG",
+        "HEADLESS_BILLING",
+        "DOCKER_HOST",
+        "CONTAINER_HOST",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+    }
+    env = {key: value for key, value in env.items() if key in keep}
+    env["HOME"] = str(home)
+    if invocation.agent == "opencode" and invocation.docker_image:
+        env["HEADLESS_OPENCODE_VERSION"] = _image_version(invocation.docker_image, env)
+    return env
 
 
 def write_schema(directory: Path) -> Path:
@@ -338,6 +415,8 @@ def cli_args(
     args += ["--work-dir", str(workspace)]
     if invocation.docker:
         args.append("--docker")
+        if invocation.docker_image:
+            args += ["--docker-image", invocation.docker_image]
         if container_name:
             # Headless takes the value as the next argument, not after "=".
             args += ["--docker-arg", "--name=" + container_name]
@@ -386,6 +465,8 @@ def sdk_kwargs(
         kwargs["acp_command"] = invocation.acp_command
     if invocation.docker and container_name:
         kwargs["docker_args"] = ["--name=" + container_name]
+    if invocation.docker_image:
+        kwargs["docker_image"] = invocation.docker_image
     return kwargs
 
 
@@ -394,31 +475,195 @@ def _version(text: str) -> tuple[int, ...] | None:
     return tuple(int(part) for part in match.groups()) if match else None
 
 
-def _call(binary, args, env, timeout=60):
+def _call(binary, args, env, timeout=defaults.PREFLIGHT_CALL_SECONDS):
     try:
         return subprocess.run(
             [binary, *args], capture_output=True, text=True, env=env, timeout=timeout
         )
     except FileNotFoundError:
         _refuse(f"headless_not_found: {binary}")
+    except OSError as exc:
+        _refuse(f"headless_launch_failed: {binary}: {exc}")
     except subprocess.TimeoutExpired:
         _refuse(f"headless_timed_out: {' '.join(args[:2])}")
 
 
 def _sdk_data(result, command):
+    if result.returncode:
+        _refuse(
+            f"headless_{command}_failed: " + (result.stderr or result.stdout)[-500:]
+        )
     try:
         envelope = json.loads(result.stdout)
     except ValueError:
         _refuse(f"headless_{command}_not_sdk_json")
     if (
         not isinstance(envelope, dict)
+        or type(envelope.get("protocolVersion")) is not int
         or envelope.get("protocolVersion") != SDK_PROTOCOL
         or envelope.get("type") != "result"
         or envelope.get("command") != command
         or not isinstance(envelope.get("data"), dict)
+        or type(envelope.get("exitCode")) is not int
+        or envelope["exitCode"] != 0
     ):
         _refuse(f"headless_sdk_protocol_mismatch: {command}")
     return envelope["data"]
+
+
+def _image_version(image, env):
+    """Probe the actual pinned image without credentials, mounts, or network."""
+    # Images are immutable by digest. Cache only within this process and this
+    # Docker connection/executable environment, never by the host agent version.
+    key = (
+        image,
+        tuple(
+            sorted(
+                (name, value)
+                for name, value in env.items()
+                if name == "PATH" or name.startswith(("DOCKER_", "CONTAINER_"))
+            )
+        ),
+    )
+    if key in _IMAGE_VERSIONS:
+        return _IMAGE_VERSIONS[key]
+    name = "ue-version-probe-" + secrets.token_hex(8)
+    try:
+        result = _call(
+            "docker",
+            [
+                "run",
+                "--rm",
+                "--name=" + name,
+                "--network",
+                "none",
+                "--entrypoint",
+                "opencode",
+                image,
+                "--version",
+            ],
+            env,
+            timeout=60,
+        )
+    except BaseException:
+        # Killing the Docker client does not necessarily kill its container.
+        # Remove only this uniquely named probe, never any operator container.
+        try:
+            _call("docker", ["rm", "-f", name], env, timeout=3)
+        except EvolveError:
+            pass
+        raise
+    version = _version(result.stdout)
+    if result.returncode or not version:
+        _refuse(
+            "container_opencode_version_unavailable: "
+            + (result.stderr or result.stdout)[-500:]
+        )
+    found = ".".join(map(str, version))
+    if len(_IMAGE_VERSIONS) >= 256:
+        _IMAGE_VERSIONS.clear()
+    _IMAGE_VERSIONS[key] = found
+    return found
+
+
+def _opencode_contract(invocation, effective, row, env):
+    """Inspect upstream's printed command, never execute the printed shell string."""
+
+    def refuse(reason):
+        _refuse(
+            "headless_opencode_contract_missing: "
+            + reason
+            + "; build the main pin with scripts/install-headless.py (released 0.8.0 is insufficient)"
+        )
+
+    major = effective.get("opencodeVersion")
+    if type(major) is not int or major not in (1, 2):
+        refuse("opencodeVersion")
+    if not isinstance(effective.get("command"), str):
+        refuse("malformed_command")
+    try:
+        argv = shlex.split(effective["command"])
+    except ValueError:
+        refuse("malformed_command")
+    if "--title" not in argv or argv[
+        argv.index("--title") + 1 : argv.index("--title") + 2
+    ] != ["headless"]:
+        refuse("static_title")
+    # Docker's default native version is v1 in Headless. Only an image probe may
+    # select v2; the host's version is never evidence of the container's version.
+    found = (
+        _version(env.get("HEADLESS_OPENCODE_VERSION", ""))
+        if invocation.docker
+        else _version(str(row.get("version")))
+    )
+    if found and (2 if found[0] >= 2 else 1) != major:
+        refuse("native_version_mismatch")
+    if invocation.model:
+        provider, separator, model = invocation.model.partition("/")
+        if separator and (
+            effective.get("provider") != provider
+            or effective.get("model") != model.split("#", 1)[0]
+        ):
+            refuse("provider_model_identity")
+    if major == 2:
+        if "--standalone" not in argv or "--variant" in argv:
+            refuse("v2_flags")
+        if found and found >= (2, 2, 6) and "--archived" not in argv:
+            refuse("archived")
+        if invocation.model:
+            expected = invocation.model
+            if invocation.effort and "#" not in expected:
+                expected += "#" + invocation.effort
+            if "--model" not in argv or argv[
+                argv.index("--model") + 1 : argv.index("--model") + 2
+            ] != [expected]:
+                refuse("model_variant")
+        if invocation.allow == "read-only":
+            contents = [
+                token.partition("=")[2]
+                for token in argv
+                if token.startswith("OPENCODE_CONFIG_CONTENT=")
+            ]
+            try:
+                config = json.loads(contents[-1])
+            except (IndexError, ValueError):
+                refuse("read_only_configuration")
+            if not isinstance(config, dict):
+                refuse("read_only_configuration")
+            for key, action in (("permissions", "*"), ("policies", "tool.use")):
+                rules = config.get(key)
+                if (
+                    not isinstance(rules, list)
+                    or not rules
+                    or rules[0] != {"action": action, "resource": "*", "effect": "deny"}
+                ):
+                    refuse("default_deny_" + key)
+                allowed = {
+                    "read",
+                    "glob",
+                    "grep",
+                    "webfetch",
+                    "websearch",
+                    "codesearch",
+                }
+                for rule in rules[1:]:
+                    if not isinstance(rule, dict):
+                        refuse("malformed_" + key)
+                    name = (
+                        rule.get("action")
+                        if key == "permissions"
+                        else str(rule.get("resource", "")).partition(":")[0]
+                    )
+                    if rule.get("effect") == "allow" and (
+                        name not in allowed
+                        or (key == "policies" and rule.get("action") != "tool.use")
+                    ):
+                        refuse("unexpected_allow_" + key)
+    return {
+        "name": OPENCODE_CONTRACT,
+        "native_major": major,
+        "image_verified": bool(invocation.docker_image) if invocation.docker else None,
+    }
 
 
 def preflight(
@@ -434,42 +679,60 @@ def preflight(
     command from ``--print-command --json``) belongs in ``run.json``.
     """
     env = environment(invocation, env)
-    version_text = _call(binary, ["--version"], env).stdout.strip()
+    version_result = _call(binary, ["--version"], env)
+    if version_result.returncode:
+        _refuse("headless_version_failed: " + version_result.stderr[-500:])
+    version_text = version_result.stdout.strip()
     version = _version(version_text)
     if version is None or version < MINIMUM_HEADLESS:
-        _refuse(f"headless_too_old: {version_text or 'unknown'} (0.7.0 or later)")
+        _refuse(
+            f"headless_too_old: {version_text or 'unknown'} (0.8.0 main pin required)"
+        )
     capabilities = _sdk_data(
         _call(binary, ["capabilities", "--sdk-format", "json"], env), "capabilities"
     )
-    if invocation.agent not in capabilities.get("agents", []):
+    if (
+        type(capabilities.get("protocolVersion")) is not int
+        or capabilities["protocolVersion"] != SDK_PROTOCOL
+    ):
+        _refuse("headless_sdk_protocol_mismatch: capabilities data")
+    if (
+        not isinstance(capabilities.get("agents"), list)
+        or invocation.agent not in capabilities["agents"]
+    ):
         _refuse(f"headless_does_not_know_agent: {invocation.agent}")
-    features = sorted(capabilities.get("features") or [])
-    check = _sdk_data(_call(binary, ["--check", "--sdk-format", "json"], env), "check")
-    row = next(
-        (a for a in check.get("agents", []) if a.get("agent") == invocation.agent), None
+    # Retained as an additive record field for old consumers; not a safety gate.
+    features = []
+    check = _sdk_data(
+        _call(
+            binary,
+            ["--check", "--sdk-format", "json"],
+            {**env, "HEADLESS_CHECK_AGENTS": invocation.agent},
+        ),
+        "check",
     )
-    if not row or not row.get("available"):
+    if not isinstance(check.get("agents"), list):
+        _refuse("headless_check_agents_malformed")
+    row = next(
+        (
+            a
+            for a in check.get("agents", [])
+            if isinstance(a, dict) and a.get("agent") == invocation.agent
+        ),
+        None,
+    )
+    if not row or row.get("available") is not True:
         _refuse(f"agent_unavailable: {invocation.agent}")
     notes = []
     if invocation.agent == "opencode":
-        found = _version(str(row.get("version")))
-        if (
-            not invocation.docker
-            and found
-            and found[0] >= 2
-            and OPENCODE_V2_FEATURE not in features
-        ):
-            # Upstream 0.7.0 passes v1-only flags, and a v2 background service
-            # ignores the read-only permissions Headless supplies.
-            _refuse(
-                f"headless_lacks_opencode_v2_support: OpenCode {row.get('version')} "
-                "needs the Headless fork 0.7.1 or later"
-            )
-        if invocation.docker and OPENCODE_AUTH_SEED_FEATURE not in features:
+        if invocation.docker:
             notes.append(
-                "this Headless does not seed OpenCode's auth.json into containers; "
-                "only API-key variables can authenticate"
+                "upstream does not seed OpenCode's auth.json or host database into containers; only supported API-key variables can authenticate"
             )
+            if not invocation.docker_image:
+                notes.append(
+                    "container native version is unverified; configure docker_image pinned by digest to probe it (the host version is not container evidence)"
+                )
     if invocation.agent == "claude" and invocation.allow == "none":
         found = _version(str(row.get("version")))
         if found is None or found < MINIMUM_CLAUDE_FOR_NONE:
@@ -477,7 +740,9 @@ def preflight(
                 f"claude_too_old_for_allow_none: {row.get('version')} (2.1.299 or later)"
             )
     docker = check.get("docker") or {}
-    if invocation.docker and not docker.get("available"):
+    if not isinstance(docker, dict):
+        _refuse("headless_check_docker_malformed")
+    if invocation.docker and docker.get("available") is not True:
         _refuse("docker_unavailable_for_contained_proposer")
     schema = write_schema(workspace) if invocation.output_schema else None
     prompt = workspace / "packet.md"
@@ -509,6 +774,11 @@ def preflight(
         _refuse("print_command_failed: " + (printed.stderr or printed.stdout)[-500:])
     if effective.get("agent") != invocation.agent:
         _refuse(f"print_command_agent_mismatch: {effective.get('agent')}")
+    contract = (
+        _opencode_contract(invocation, effective, row, env)
+        if invocation.agent == "opencode"
+        else None
+    )
     return {
         "headless_version": ".".join(map(str, version)),
         "sdk_protocol": SDK_PROTOCOL,
@@ -519,6 +789,10 @@ def preflight(
         "invocation": asdict(invocation),
         "capability": asdict(CAPABILITIES[invocation.agent]),
         "notes": notes,
+        "contract": contract,
+        "supported_source": headless_runtime.sdk_pin(),
+        "cli": headless_runtime.cli_provenance(binary, env),
+        "sdk": headless_runtime.sdk_provenance(),
     }
 
 

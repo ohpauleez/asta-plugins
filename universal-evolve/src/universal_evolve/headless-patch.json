@@ -1,0 +1,23 @@
+{
+  "id": "initial-readiness-20261220-v1",
+  "description": "Scoped agent checks and exact security fixes; upstream source reference remains unchanged.",
+  "overrides": {
+    "@grpc/grpc-js": "1.14.7",
+    "protobufjs": "7.6.6",
+    "smol-toml": "1.9.1",
+    "zod": "$zod"
+  },
+  "dependencies": {"zod": "4.6.7"},
+  "source_replacements": [
+    {
+      "path": "src/check.ts",
+      "old": "    listAgents().map(async (agent) => {",
+      "new": "    listAgents().filter((agent) => !env.HEADLESS_CHECK_AGENTS || env.HEADLESS_CHECK_AGENTS.split(\",\").includes(agent)).map(async (agent) => {"
+    }
+  ],
+  "advisories": [
+    "GHSA-m9gg-hp2v-232j", "GHSA-f596-whhp-79r4",
+    "GHSA-vr58-973w-rrxh", "GHSA-85hq-9rm8-3w8q",
+    "GHSA-7w5x-hrqm-74c2", "GHSA-r4xh-jqrq-34v2", "GHSA-mrhx-c7xc-m3w5"
+  ]
+}

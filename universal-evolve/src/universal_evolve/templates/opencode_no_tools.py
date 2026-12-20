@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Headless fork agent wrapper: OpenCode V2 with no model-visible tools.
+"""Headless upstream binary replacement: OpenCode V2 with no model-visible tools.
 
-Headless runs this file as its OpenCode binary (``HEADLESS_AGENT_BIN``). For
+Headless runs this file as its OpenCode binary (``OPENCODE_CLI_BIN``). For
 ``run`` it starts a private ``opencode serve --stdio`` on a port the server
 chooses, with a random password passed in the environment, and connects the
 CLI to it only after checking that:
@@ -106,6 +106,9 @@ def environment(base, config_home, config):
             "OPENCODE_PASSWORD",
             "OPENCODE_SERVER_PASSWORD",
             "UNIVERSAL_EVOLVE_OPENCODE_BIN",
+            "OPENCODE_CLI_BIN",
+            "OPENCODE_BIN",
+            "HEADLESS_EXEC_WRAPPER",
         }
     }
     env.update(

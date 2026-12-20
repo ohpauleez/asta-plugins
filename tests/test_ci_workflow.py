@@ -182,6 +182,7 @@ def test_tests_ok_requires_the_devcontainer_smoke_for_image_prs(
         "PR_SMOKE_REQUIRED": direct_pr,
         "TEST_RESULT": "success",
         "INSTALL_RESULT": "success",
+        "EVOLVE_RESULT": "success",
         "SCOPE_RESULT": scope,
         "IMAGE_CHANGED": changed,
         "SMOKE_RESULT": smoke,
@@ -192,7 +193,12 @@ def test_tests_ok_requires_the_devcontainer_smoke_for_image_prs(
 
 @pytest.mark.parametrize("test_result", ["success", "failure", "skipped"])
 @pytest.mark.parametrize("install_result", ["success", "failure", "cancelled"])
-def test_tests_ok_passes_only_when_both_succeed(test_result, install_result):
+@pytest.mark.parametrize(
+    "evolve_result", ["success", "failure", "skipped", "cancelled"]
+)
+def test_tests_ok_passes_only_when_all_required_jobs_succeed(
+    test_result, install_result, evolve_result
+):
     step = JOBS["tests-ok"]["steps"][-1]
     run = subprocess.run(
         ["bash", "-c", step["run"]],
@@ -201,13 +207,16 @@ def test_tests_ok_passes_only_when_both_succeed(test_result, install_result):
             PR_SMOKE_REQUIRED="false",
             TEST_RESULT=test_result,
             INSTALL_RESULT=install_result,
+            EVOLVE_RESULT=evolve_result,
             SCOPE_RESULT="skipped",
             IMAGE_CHANGED="",
             SMOKE_RESULT="skipped",
         ),
         capture_output=True,
     )
-    assert (run.returncode == 0) == (test_result == install_result == "success")
+    assert (run.returncode == 0) == (
+        test_result == install_result == evolve_result == "success"
+    )
 
 
 @pytest.mark.parametrize("job", ["test", "plugin-install"])

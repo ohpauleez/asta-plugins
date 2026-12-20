@@ -386,7 +386,12 @@ def work(run, follow, workers):
 @click.option("--proposer", "kind", type=click.Choice(["headless", "command"]))
 @click.option("--agent")
 @click.option("--model")
-@click.option("--effort", type=click.Choice(["low", "medium", "high", "xhigh"]))
+@click.option(
+    "--effort",
+    type=click.Choice(
+        ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+    ),
+)
 @click.option("--mode", type=click.Choice(["files", "message"]))
 @click.option("--profile", type=click.Choice(["cooperative", "contained"]))
 @click.option("--billing", type=click.Choice(["subscription", "api", "auto"]))
@@ -782,18 +787,46 @@ def benchmark_design(spec, campaign, base, out):
 )
 def benchmark_decide(matrix, spec, manifest_path):
     """Apply the §17.6 rules to the deciding campaign's records."""
-    from .design import analyse, planned_cells
+    from .design import analyse, validate_decision_input
 
     recorded = loads(matrix.read_bytes())
-    arms = loads(manifest_path.read_bytes())["arms"]
-    replicates = loads(manifest_path.read_bytes())["replicates"]
-    tasks = [t["name"] for t in loads(manifest_path.read_bytes())["tasks"]]
-    for arm in arms:
-        arm.setdefault("tasks", tasks)
-        arm.setdefault("replicates", replicates)
+    import hashlib
+
+    raw_manifest = manifest_path.read_bytes()
+    specification = loads(spec.read_bytes())
+    digest = hashlib.sha256(raw_manifest).hexdigest()
+    try:
+        planned = validate_decision_input(
+            recorded, specification, loads(raw_manifest), digest
+        )
+        result = analyse(recorded["results"], specification, planned=planned)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise EvolveError("malformed_feature_decision_input: " + str(exc), 3) from exc
+    from .design import design_digest
+    from .provenance import engine_artifact
+
     emit(
-        analyse(
-            recorded["results"], loads(spec.read_bytes()), planned=planned_cells(arms)
+        {
+            **result,
+            "design_sha256": design_digest(specification),
+            "manifest_sha256": digest,
+            "analysis_artifact": engine_artifact(),
+        }
+    )
+
+
+@benchmark.command("preflight")
+@click.argument("manifest_path", type=click.Path(path_type=Path, exists=True))
+@click.option("--spec", type=click.Path(path_type=Path, exists=True), required=True)
+def benchmark_preflight(manifest_path, spec):
+    """Validate all registered configurations without model/evaluator calls."""
+    from .design import preflight
+
+    emit(
+        preflight(
+            loads(spec.read_bytes()),
+            loads(manifest_path.read_bytes()),
+            manifest_path.parent,
         )
     )
 
@@ -849,7 +882,29 @@ def record_sync(run, rebuild):
     help="Restore (or reject) edits outside the editable regions, as tell does.",
 )
 @click.option("--expect-identity", help="Refuse with exit 6 under any other identity.")
-def eval_once(task, candidate, out, overrides, restore_protected, expect_identity):
+@click.option(
+    "--rng-seed",
+    type=click.IntRange(0, 2**53),
+    default=0,
+    show_default=True,
+    help="Development fitting seed basis; default preserves exported evaluation.",
+)
+@click.option(
+    "--candidate-id",
+    default="c-000001",
+    show_default=True,
+    help="Seed-derivation identity for a controlled native/export replay.",
+)
+def eval_once(
+    task,
+    candidate,
+    out,
+    overrides,
+    restore_protected,
+    expect_identity,
+    rng_seed,
+    candidate_id,
+):
     """Run the full development plan for one candidate, without a run."""
     emit(
         validation.eval_once(
@@ -859,6 +914,8 @@ def eval_once(task, candidate, out, overrides, restore_protected, expect_identit
             overrides=overrides,
             protect=restore_protected,
             expect_identity=expect_identity,
+            rng_seed=rng_seed,
+            candidate_id=candidate_id,
         )
     )
 
@@ -1097,6 +1154,11 @@ def bridge_openevolve_command(
 )
 def doctor(task):
     """Report availability, not untested containment guarantees."""
+    from . import headless_runtime
+    from .reference_pins import pins
+
+    references = pins()
+
     result = {
         "schema": "universal-evolve/doctor/1",
         "version": __version__,
@@ -1108,13 +1170,20 @@ def doctor(task):
         },
         "preferred_runtime_order": ["bwrap", "podman", "docker"],
         "headless": shutil.which("headless"),
+        "headless_installation": {
+            "supported_source": headless_runtime.sdk_pin(),
+            "sdk": headless_runtime.sdk_provenance(),
+            "notice": "SDK and executable are separate; versions alone cannot identify main. See docs/headless.md.",
+        },
         # search.research's default literature command.
         "asta": shutil.which("asta"),
         "openevolve": {
             "run": shutil.which("openevolve-run"),
-            "pinned_commit": "e833158b1732a8cbad19eb1893212495ef9ff194",
+            "pinned_commit": references["openevolve"]["revision"],
         },
-        "phase": 2,
+        "reference_pins": references,
+        "phase": 3,
+        "phase_acceptance": "pending",
         "filesystem_assumptions": "local POSIX; not NFS/SMB/9p",
         "notice": "An executable path does not prove its runtime works; start performs a preflight.",
     }

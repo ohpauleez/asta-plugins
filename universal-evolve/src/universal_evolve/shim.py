@@ -27,7 +27,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import slots
+from . import defaults, slots
 from .config import work_root
 from .errors import EvolveError
 from .formats import atomic_write, dumps, loads, timestamp
@@ -48,8 +48,12 @@ POLICY_KEYS = {
     "no_cost_limit",
     "shinka_timeout",
 }
-# The preflight makes four Headless calls of at most 60 s each (headless._call).
-PREFLIGHT_SECONDS = 4 * 60
+# Four Headless calls plus one optional immutable-image version probe (60 s each).
+# Subsequent environment setup uses the process-local image-probe cache.
+PREFLIGHT_SECONDS = (
+    defaults.PREFLIGHT_CALLS * defaults.PREFLIGHT_CALL_SECONDS
+    + defaults.IMAGE_PROBE_SECONDS
+)
 # Container removal, the final reap and the shim's own start-up.
 CLEANUP_SECONDS = 30
 # Exit codes of calls the shim refused before Headless ran (no spend). The cost

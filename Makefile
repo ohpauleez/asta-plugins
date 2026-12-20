@@ -164,7 +164,7 @@ ci: format-check lint test check-skills
 
 .PHONY: test-evolve
 test-evolve:
-	uv run --project universal-evolve --extra dev python -m pytest -c universal-evolve/pyproject.toml universal-evolve/tests
+	uv run --project universal-evolve --extra dev --extra headless python -m pytest -c universal-evolve/pyproject.toml universal-evolve/tests
 
 # Workspace checks: ownership is tests/workspace; tools contains real render tests.
 # CI supplies one shard per GitHub job. Local default runs the complete target.

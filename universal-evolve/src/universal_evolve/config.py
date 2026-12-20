@@ -5,6 +5,7 @@ import tomllib
 from copy import deepcopy
 from pathlib import Path
 
+from . import defaults
 from .errors import EvolveError
 from .formats import candidate_paths, duration, path_name, text
 from .schemas import validate
@@ -54,18 +55,7 @@ RESEARCH_DEFAULTS = {
 
 def evaluator_defaults(raw: dict, base: dict | None = None):
     """Defaults for [evaluate], or for [final] when ``base`` is the raw [evaluate]."""
-    result = {
-        "score_timeout": "60s",
-        "stages": ["main"],
-        "thresholds": {},
-        "repeats": 1,
-        "aggregate": "mean",
-        "infra_retries": 1,
-        "env": {},
-        "network": False,
-        "execute_inputs": [],
-        "timeout": "60s",
-    }
+    result = deepcopy(defaults.EVALUATOR)
     if base is None:
         result["workers"] = min(4, os.cpu_count() or 1)
     else:
@@ -81,12 +71,7 @@ def evaluator_defaults(raw: dict, base: dict | None = None):
     result.update(deepcopy({k: v for k, v in raw.items() if k != "limits"}))
     limits = {
         "cpu_seconds": max(1, math.ceil(2 * duration(result["timeout"]))),
-        "memory_mb": 4096,
-        "open_files": 1024,
-        "output_bytes": 1048576,
-        "result_bytes": 1048576,
-        "artifacts_bytes": 16777216,
-        "disk_mb": 1024,
+        **defaults.LIMITS,
         **explicit,
     }
     limits.setdefault("file_bytes", limits["disk_mb"] * 1024**2)
@@ -101,6 +86,21 @@ def evaluator_defaults(raw: dict, base: dict | None = None):
 
 def plan_size(spec: dict) -> int:
     return len(spec["stages"]) * spec["repeats"]
+
+
+def evaluation_budget(config: dict, proposals: int) -> int:
+    """Upper bound for development launches, including seeds and infra retries.
+
+    Screening/duplicates may reduce consumption; they must not make a complete
+    campaign unaffordable. Final attempts have their own budget.
+    """
+    seeds = 1 + len(config["candidate"]["seeds"])
+    init = config["search"].get("init", {})
+    seeds += init.get("count", 3) if init.get("diverse_seeds") else 0
+    spec = config["evaluate"]
+    # Public self-checks are not ranking launches and do not consume the engine's
+    # evaluation budget (CLI self-check); do not invent a counted allowance.
+    return (seeds + proposals) * plan_size(spec) * (spec["infra_retries"] + 1)
 
 
 def normalize(raw: dict) -> dict:
@@ -151,9 +151,7 @@ def normalize(raw: dict) -> dict:
     candidate.setdefault("seeds", [])
     candidate.setdefault("protected", "shared")
     config["context"] = {
-        "files": [],
-        "notes_max_chars": 8000,
-        "visible_metrics": "all",
+        **deepcopy(defaults.CONTEXT),
         **config.get("context", {}),
     }
     raw_evaluate = config["evaluate"]
@@ -166,51 +164,30 @@ def normalize(raw: dict) -> dict:
         elif ".." in Path(config["final"]["dir"]).parts:
             raise EvolveError("final_directory_traversal")
     config["evaluation"] = {
-        "profile": "cooperative",
-        "cleanup": "process-group",
-        "claim_ttl": "60s",
-        "pass_env": [],
+        **deepcopy(defaults.EVALUATION),
         **config.get("evaluation", {}),
     }
     if duration(config["evaluation"]["claim_ttl"]) <= 0:
         raise EvolveError("claim_ttl_must_be_positive")
     config["proposer"] = {
-        "kind": "in-session",
+        **deepcopy(defaults.PROPOSER),
         "mode": "files"
         if config.get("proposer", {}).get("kind", "in-session") != "headless"
         else "message",
-        "profile": "cooperative",
-        "max_prompt_bytes": 0,
-        "timeout": "15m",
-        "concurrency": 2,
         **config.get("proposer", {}),
     }
     if duration(config["proposer"]["timeout"]) <= 0:
         raise EvolveError("nonpositive_timeout: proposer.timeout")
     if config["proposer"]["kind"] == "headless":
-        config["proposer"].setdefault("agent", "opencode")
-        config["proposer"].setdefault("effort", "high")
-        config["proposer"].setdefault("billing", "subscription")
+        for key, value in defaults.HEADLESS.items():
+            config["proposer"].setdefault(key, value)
     if config["proposer"]["kind"] == "command":
         if not config["proposer"].get("command"):
             raise EvolveError("command_proposer_requires_command")
         if config["proposer"]["profile"] != "cooperative":
             raise EvolveError("command_proposer_is_cooperative")
     config["search"] = {
-        "islands": 3,
-        "island_capacity": 20,
-        "migration_interval": 25,
-        "alpha": 1.0,
-        "epsilon": 0.1,
-        "inspirations": 3,
-        "repair_pool_size": 10,
-        "repair_attempts": 2,
-        "operators": {"diff": 0.55, "rewrite": 0.25, "crossover": 0.1, "fix": 0.1},
-        "outside_edits": "restore",
-        "feedback_max_chars": 4000,
-        "front_capacity": 64,
-        "front_inspirations": True,
-        "selection": "scalar",
+        **deepcopy(defaults.SEARCH),
         **config.get("search", {}),
     }
     if (
@@ -279,16 +256,7 @@ def normalize(raw: dict) -> dict:
     if objectives and config["search"]["front_capacity"] < 2 * len(objectives):
         raise EvolveError("front_capacity_must_preserve_objective_extremes")
     config["budget"] = {
-        "final_evaluations": 20,
-        "wall": "24h",
-        "cost_usd": 0,
-        "cost_bases": ["native-reported"],
-        "unknown_cost": "stop",
-        "stagnation": 0,
-        "attempts_per_packet": 2,
-        "max_active_packets": 8,
-        "lease": "30m",
-        "stop_grace": "60s",
+        **deepcopy(defaults.BUDGET),
         **config["budget"],
     }
     for key in ("wall", "lease"):

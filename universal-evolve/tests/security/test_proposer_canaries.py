@@ -17,12 +17,16 @@ CANARY = "CANARY-proposer-55b133c8"
 
 
 def docker_module():
-    binary = shutil.which("headless")
+    binary = os.environ.get("UE_HEADLESS_BIN") or shutil.which("headless")
     if not binary or not shutil.which("node"):
+        if os.environ.get("UE_REQUIRE_HEADLESS") == "1":
+            pytest.fail("required pinned Headless/Node unavailable")
         pytest.skip("real Headless/Node unavailable; no proposer containment evidence")
     # The npm entrypoint is dist/cli.js; do not depend on a machine-specific path.
     module = Path(binary).resolve().with_name("docker.js")
     if not module.is_file():
+        if os.environ.get("UE_REQUIRE_HEADLESS") == "1":
+            pytest.fail("required pinned Headless Docker module unavailable")
         pytest.skip("Headless Docker module unavailable")
     return module
 

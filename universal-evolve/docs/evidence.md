@@ -1,5 +1,147 @@
 # Evidence and release blockers
 
+**Current status, 2026-12-20:** [project-status.md](project-status.md) is the concise current checklist and timing
+forecast. The dated implementation and phase evidence below is historical where labelled; current milestones are
+876 passing tests in the latest full suite, 52 historical completed live comparison cells, an open symbolic-regression calibration gate, and unrun
+feature-default/locked-final studies. No release or full phase acceptance is implied.
+
+## Completed feature-study readiness follow-up (2026-12-20)
+
+[pre-study-readiness.md](pre-study-readiness.md) and its
+[compact snapshot](../benchmarks/pre-study-readiness-2026-12-20.json) record the complete follow-up: whole-arm and
+duplicate/unplanned-cell decision guards, bound live/deciding-campaign input, required MO quality evidence,
+complete code/task/environment provenance, and unauthorized-by-default study manifests preserving operator caps.
+Static checks cover all 192/95 registered configurations, and NumPy/SciPy numerical oracles agree on the actual
+implied-feature OLS matrices. The full local suite passes **915 tests with six runtime-dependent skips**.
+
+The user chose all fit observations with common fixed per-law fitting schedules and one-thread numerical policies.
+Full-fit-v2 confirms symbolic calibration at **0.5309/0.5814/0.5634**, with post-startup-fix **0.4339**; the extra
+gap-v3 difficulty amendment is not needed. Other selected baselines recheck in band. Original examples, feature
+generators/counts/rules, old comparisons and unknown attempts remain preserved. No held-out data was used.
+
+A technical canary found missing native start-time Headless configuration/binary for diverse seeds. The exact
+guard rejected before run publication/models, but the old runner conservatively marked unknown. Recorded source
+hash/log evidence and user acknowledgement are preserved separately; the original matrix/ledger flag is not
+rewritten. The startup fix and fresh cohort pass; narrow known-refusal accounting retains conservative treatment
+for arbitrary failures. Positive real Asta query/literature/note and Pareto/front fixtures subsequently passed,
+while empty-result and initially screened-out fixture evidence remain intact. Configured-but-untriggered immediate
+repair/promotion-rejection paths are not falsely labelled live-exercised.
+
+Final follow-up reported cost is **$12.668537 under its separate additional $20 threshold**, with **297 recorded
+Headless/model invocations**, no new unresolved model usage and no model job running. Short 2/4/8/12-call probes
+pass; 12 calls peak at 5.69 GiB against 10.93 GiB available, not a guarantee for full sustained joint cells or 8/4
+cell concurrency. The first cleanup's $5.104344 and seven earlier unknown attempts remain separate. Neither the
+registered feature-default nor locked-final study has run or received authorization. Hosted CI, applicable
+runtime/security/full-harness acceptance, independent human review and release remain distinct gates; TLA+ and
+real Claude runs remain excluded.
+
+## Initial-readiness cleanup (2026-12-20)
+
+[cleanup-status.md](cleanup-status.md) records the implementation, exact scope and remaining host/deferred gates.
+Shared operational defaults, XDG paths, adapter reference pins, complete multi-file response contracts and
+evaluation-plan-derived campaign allowances replace duplicated/arbitrary values without changing registered
+feature settings or search defaults. Explicit development fitting-seed controls preserve the default exported
+seed basis. A relative `eval-once` output-path defect was found and fixed; failed offline replays remain recorded
+as infrastructure failures, not candidate outcomes.
+
+Headless SDK still uses `48168794274a237c040750bd1849cf4d57f23052`. The CLI is now explicitly **upstream plus
+`initial-readiness-20261220-v1`**, with exact locked security overrides and a scoped agent-check patch, not
+unmodified upstream. Fresh builds and audits succeed with zero findings. Original reference checkouts and
+historical builds/records are unchanged. CI installs only OpenCode for evolution checks; no TLA+ execution or real
+Claude Code/Headless Claude probe/run is performed. A trusted pipe-owned guardian removes authentication staging
+after SIGTERM/SIGKILL without copying host databases/settings. This closes that code/test obligation, not portable
+container authentication or unavailable Docker/Podman/systemd acceptance.
+
+Preparation now defaults to Gemini 4 Neon with explicit model/agent/effort/timeout overrides. Fresh serial live
+checks accepted the seed three times, rejected each of three traps three times through judge reasoning and
+rejected the exact negative without a model call: **12 model calls, 13 checks, $0.118698 reported cost, no unknown
+usage**. A one-launch health check preceded the rest. This is under a **new $20 diagnostic threshold**, not the old
+regression approval or authorization for the registered feature/final studies. Full local test/calibration results
+are linked from the cleanup report; hosted CI and excluded long harness gates remain open.
+
+All eight fresh live diagnostic cells subsequently completed with full budgets/histories and no unknown usage:
+two unchanged symbolic baselines (π 0.0000/0.3723), two explicitly public-fit-context diagnostic cells
+(0.9010/0.7831), and native strip/function/classification/k-module rechecks (0.6081/0.5388/0.3238/0.8000).
+The original study tasks and registered design remain unchanged. Common-seed/real exported evaluator checks agree
+exactly; convergence diagnostics show native `law-2` weakness is not solely fitting noise. Three strip programs
+reproduce SIGXCPU with default numerical threading and become valid with one-thread settings under unchanged limits,
+without beating the original best packing. Full-context symbolic data helps but overcalibrates one replicate, so
+neither it nor a new threading/task policy is silently adopted. See [calibration-diagnosis.md](calibration-diagnosis.md).
+
+Final new accounting: **$5.104344**, including judge controls, a Luna health check and both campaigns, under the
+new $20 diagnostic threshold; 159 recorded Headless/model invocations, no new unknown usage, no held-out runs and
+no additional model job running. The latest full required local suite passes 876 tests with six host-dependent
+skips; the final cleanup batch (including an additional doctor regression) passes 15 and root CI workflow checks
+pass 99. No release, hosted CI success, TLA+ run, real Claude run or statistical adoption is claimed.
+
+## Live regression and evaluator-launch repair (2026-12-19)
+
+**Completed follow-up:** the user-authorized repaired Sol cohort finished 26/26 cells at 2026-12-20 04:24 UTC, with
+no new unknown usage, no native runner failures/reclaimed claims, and complete budgets/histories. Together with
+Luna's 26 completed cells, all 52 selected comparison cells completed and share scoring identities within each
+model/task. Repaired Sol cost $14.559422; known aggregate cost is $16.897063, including the failed first Sol cohort,
+smoke and judge checks. Seven historical missing-usage attempts remain unknown, not free. No held-out matrix or
+default-changing experiment ran. See the updated detailed report below for mixed, exploratory performance results.
+
+[live-headless-regression.md](live-headless-regression.md) records the first live cohort under an explicit shared
+$60 threshold: 26 Luna cells completed; Sol completed one cell, failed one and did not run 24 after a missing-cost
+stop. Gemini 4 Neon passed the judge pilot and full seed/control/trap check, and all three Luna smoke cells passed.
+The first-cohort subtotal was $2.337641; the completed follow-up brings the known aggregate to $16.897063. Six
+rejected Kimi attempts and one cancelled Sol attempt remain unknown, not free.
+No locked held-out final matrix or default-changing study ran. The failed Sol cohort remains unchanged.
+
+The Sol failure lost an evaluator fence after a launch stalled before process registration and emitted no
+heartbeats. Python preexec_fn in a threaded Popen path is a documented deadlock hazard. The launch repair applies
+the same limits inside the fresh trusted registration gate, with no Python callback after fork and no weakened
+fencing, TTL or cost rules. Gate/limits/heartbeat tests run without models; the repaired 26-cell Sol regression
+subsequently passed. The separate >=50-proposal/harness/contained acceptance requirements remain open.
+New campaign provenance includes engine, runner and evaluator source hashes. The detailed report distinguishes
+process exit success from actual matrix completeness. After the repair, the full zero-spend suite passed 860 tests
+with six runtime-dependent skips. The user then acknowledged the seven historical missing-usage attempts and
+authorized a fresh Sol cohort, within the original aggregate threshold; it completed successfully as recorded above.
+
+## Headless upstream-main update (2026-12-19)
+
+The supported SDK and separate CLI now use upstream main
+`48168794274a237c040750bd1849cf4d57f23052` (both still report 0.8.0). Released 0.8.0 is insufficient. The
+dependency pin is canonical in `pyproject.toml`; `scripts/install-headless.py` reads it to build the CLI without
+changing global tools. Historical records, live reports and calibration data below retain their original runtimes.
+
+Verified during this update:
+
+- a clean editable `[dev,headless,examples]` install and an isolated `uv tool install [headless]` both resolve the
+  SDK from the exact Git commit's `python/` subdirectory; wheel building accepts the direct dependency;
+- the helper builds the real main CLI with Node.js 22.20.0 and its locked dependencies;
+- the real CLI/SDK contract tests use stub native agents, exercise the supported matrix, provider/nested-model
+  identity, effort levels, version-probe failure, static title/archival, usage, wrappers and deadlines at zero spend;
+- real OpenCode v2.4.5 against a local mock provider passes all four no-tools tests (configuration isolation,
+  pre-dispatch model refusal, private-server authentication and cleanup). No real model is called;
+- the full engine/reference-engine suite passes **851 tests**, with **6 runtime-dependent skips**, on Python 3.12
+  (492 s). The final focused Headless CLI/SDK batch passes **160 tests**. The initial native/Headless/benchmark batch
+  passed 188 tests, and a later upstream/benchmark batch passed 155. Skips concern Podman/pinned images and contained
+  compiled/scientific examples; none count as containment evidence. Required CLI/SDK/OpenCode/reference checks ran.
+
+The new reusable `.github/workflows/evolve.yml` installs the existing pinned reference engines and the new
+Headless pin. It is wired into `tests-ok` and release-tag checks, and fails on missing required Headless, SDK,
+OpenCode or reference engines. This is configured CI, not evidence that a hosted run has succeeded.
+
+**Current open obligations:** the completed live regression closes the main SDK/CLI/bridge/shim smoke path, not
+the prescribed long/harness/contained acceptance or feature-default study. New live work needs its own explicit
+authorization. Docker
+stubs are command-contract evidence only. An unspecified container image is unverified; an explicit digest-pinned
+image is probed for its own native version, never inferred from the host. Higher-precedence OpenCode policies can
+override upstream inline policies; the stricter no-tools wrapper remains in place for judges and benchmarks.
+Existing campaigns cannot dispatch new cells under a changed or unrecorded runtime; old cells remain measurable.
+Changed evaluator/runtime fingerprints need new task pins and evaluation identities. No locked final was run.
+
+**Historical dependency audit debt (resolved in the locally patched build above):** `npm audit` on the unchanged upstream lockfile reports four affected packages: high
+severity `@grpc/grpc-js`, `smol-toml` and `zod`, and moderate severity `protobufjs` (2026-12-19). Fixes are reported
+available upstream. They have not been silently substituted here: advancing the pin or applying dependency
+overrides needs a separate reviewed change and repeated contract checks. This update is not security-certified.
+
+See [headless.md](headless.md) for installation and migration. Plan revision 8 changes the Headless integration,
+not the revision-7 tasks or technique pre-registration.
+
 ## Status
 
 **Phases 0–3 are in local development, not fully accepted.** [phase3.md](phase3.md) records Shinka compatibility,
@@ -14,7 +156,8 @@ obligation. Nothing has been released:
 
 - no engine release, hosted repository or PyPI package;
 - no released git passthrough (the fork has a local-development passthrough and marketplace bundle);
-- no accepted benchmark comparison or default-changing technique-adoption decision.
+- no accepted statistical/default-changing benchmark study; the 52-cell comparison is functional/exploratory
+  evidence only.
 
 **Earlier live model calls (Phase 1.5):** the smoke and comparison, through OpenCode on the operator's GitHub Copilot
 subscription (`github-copilot/gpt-6-luna`, plus one `claude-haiku-5.5` probe). They cost $0.29 in total as OpenCode
@@ -29,7 +172,7 @@ Decisions the operator made for this milestone:
 - Phase 1.5 runs with OpenCode only, at most 20 iterations, under a $15 cap; Claude is deferred.
 
 The package does not depend on Asta. [spec.md](spec.md) is the normative target, generated verbatim from sections
-4–10 of plan revision 7. Revision 4 amended the contract after the implementation review of 2026-12-11
+4–10 of plan revision 8. Revision 4 amended the contract after the implementation review of 2026-12-11
 (`evolve_implementation_review.md` in asta-plugins); plan Appendix E maps every finding to its resolution, and every
 fix has a regression test.
 
@@ -82,7 +225,8 @@ fix has a regression test.
   - The `prompt` template calls Headless with `--allow none` and normalizes the usage it returns.
 - **Example tasks (plan §17.1).** `circle-packing-26` (with an exact rational `verify` final),
   `function-minimization`, `symbolic-regression`, `k-module` and `kernel-speed` (Rust), each with negative controls
-  and traps. `prompt-classification` waits for its dataset (plan §19).
+  and traps. These original tasks are superseded examples; the current prompt benchmark uses the settled
+  twelve-intent Banking77 dataset and Luna classifier. The standalone prompt scaffold still has a separate live gate.
 - **Durability.**
   - Candidate content written and fsynced before its row commits.
   - A registration gate before any evaluator code runs.
@@ -117,8 +261,9 @@ fix has a regression test.
   - `import --from openevolve`: a run record with lineage, outcomes, the engine's stored evaluations, functional
     duplicates, one packet per iteration, usage joined by prompt, an ID map and a completeness check. Imported runs
     finalize, verify and fork, but never resume.
-  - A `compat` CI job installs the pinned OpenEvolve and Headless 0.7.0 and runs these checks; it is required on
-    release tags.
+  - The required reusable `.github/workflows/evolve.yml` installs the supported SDK, locally patched/audited CLI
+    and immutable OpenEvolve/Shinka references, and runs these checks. It is wired into the main aggregate gate
+    and release tags; historical Headless 0.7.0 CI descriptions below retain their dates.
 
 ## Evidence collected
 
@@ -345,9 +490,12 @@ The Podman tests need the pinned `python:3.12-slim` and `rust:1.94-slim` images 
 `.scratch/`, because a Podman service may not see this process's `/tmp`. On the host above, Podman ran through its
 user service with `XDG_RUNTIME_DIR` pointing at a writable directory.
 
-The CI workflow `.github/workflows/universal-evolve.yml` runs the tests on Python 3.11–3.13 and both TLC
-configurations. A local run is not evidence that the remote matrix has run. Runtime tests skip when namespaces or
-binaries are unavailable, and a skipped test never counts as containment evidence.
+The current CI workflow is `.github/workflows/evolve.yml`, wired into the main `tests-ok` gate and release tags.
+It runs the tests on Python 3.11 and 3.14 with the pinned Headless SDK/CLI, reference engines, and real OpenCode
+mock-provider checks. The older `universal-evolve.yml` references in historical phase evidence do not describe the
+current checkout. TLC remains a separate manual check above. A local run is not evidence that the hosted matrix
+has run. Runtime tests skip when namespaces or binaries are unavailable, and a skipped test never counts as
+containment evidence; required SDK/OpenCode/reference-engine contract checks cannot skip.
 
 ## Open release blockers
 
@@ -359,15 +507,17 @@ binaries are unavailable, and a skipped test never counts as containment evidenc
 | Model coverage (properties S1, S2, L1, L4, L5) | Arbitrary stage and repeat plans, physical proposer attempts, interleavings with final attempts, heartbeat timing, and the claim-TTL path of L4. The differential test drives the store's transitions, not whole CLI commands | 0.2–0.3 acceptance and 0.1.0 |
 | Power loss (property S7) | Crashes, I/O errors and a full disk are tested; power loss is not. Durability rests on fsync ordering and SQLite's guarantees on a local POSIX filesystem | 0.1.0 (documented assumption) |
 | Docker and systemd scopes (properties S3, L2, L3) | No Docker daemon and no systemd user manager on the test host, so neither has run. Their command lines are built and their preflights refuse cleanly; that is not evidence they work | 0.5 acceptance and 0.1.0 |
-| Remote CI | The workflow has not run on the hosted matrix (Python 3.11–3.13). The local suite ran on Python 3.12 and 3.13, not 3.11 | 0.1.0 |
-| Contained proposers (property S5) | Native contained workers run with only a filtered environment (tested through the real SDK) and stage only named authentication files; OpenCode v1's `auth.json` reaches containers only through the Headless fork. Real Headless mount-builder canaries run through Podman; live agent containment, portable OpenCode v2 authentication and abrupt authentication-staging cleanup remain open (phase2.md) | Phase 2 acceptance |
-| Templates and example tasks (0.6) | `prompt-classification` waits for its dataset decision (plan §19). The `prompt` template has no live acceptance run. `symbolic-regression` has not run contained. The hidden-parameter hardening is best effort: code in the same sandbox can still read `problem.py`, and `evaluator-red-team` (Phase 4) probes what remains | 0.6 acceptance and 0.1.0 |
+| Remote CI | The new workflow has not run on the hosted matrix (Python 3.11 and 3.14). New local Headless checks run on Python 3.12; earlier phase records also include 3.13 | 0.1.0 |
+| Contained proposers (property S5) | Native contained workers have an exact filtered environment and stage only named credentials. Pinned upstream does not seed OpenCode's `auth.json` or host database. Earlier fork mount-builder canaries ran through Podman; they do not certify this new runtime. The initial-readiness guardian closes SIGTERM/SIGKILL staging cleanup coverage; live agent containment and portable OpenCode v2 authentication remain open | Phase 2 acceptance |
+| Templates and example tasks (0.6) | Banking77/Luna is settled and live classifier/judge checks passed; they do not accept the separate standalone `prompt` scaffold. Contained scientific examples still skip on this host, and kernel regression used system Rust/bubblewrap rather than the declared Rust image. Hidden-parameter hardening remains best effort; the full Phase 4 red-team workflow probes what remains | 0.6 acceptance and 0.1.0 |
 | Full proposal records (0.8) | Native physical calls and raw submissions are captured. Physical in-session calls remain unknown; those runs are marked `history_complete: false`, and unknown counts/usage remain null/missing | Phase 2 acceptance |
 | Claude smoke (1.5) | Claude Code is not installed on the test host, so the `headless claude` smoke (subscription billing, `--allow none`) has not run. The OpenCode smoke has | 1.5 acceptance |
-| Hosted `compat` job | The job is defined but has not run on GitHub; locally its checks pass against OpenEvolve installed from the pinned checkout | 1.4 acceptance and 0.1.0 |
-| Headless proposer | Native run exists with zero-spend concurrency 1–4, hung-call, runner-failure and lease tests, and a 4-proposal live OpenCode v2 run through the Headless fork. OpenCode v2 depends on the fork (0.7.1) until upstream supports it. Live >=50-proposal acceptance and portable OpenCode container authentication remain open; concurrency 2 is conservative, not empirically tuned | Phase 2 acceptance |
+| Hosted `compat` job | The required reusable job is now wired into CI, but has not run on GitHub; local pinned-reference checks are recorded separately | 1.4 acceptance and 0.1.0 |
+| Headless proposer | Main replaces the fork; real CLI/SDK/no-tools tests and the live 52-cell comparison pass after the evaluator-launch repair. The earlier failed Sol and fork runs remain historical evidence. >=50-proposal single-run acceptance in the specified profiles, Claude smoke and portable OpenCode container authentication remain open; concurrency 2 is conservative, not empirically tuned | Phase 2 acceptance |
+| Headless dependency audit | Remediated in the recorded local patch/security lock: fresh build audits with zero findings. The unchanged upstream lock retains its dated four-package findings; future audits and applicable runtime contracts remain required | Ongoing security maintenance |
 | Repository location (D1) | Operator deferred the move/release. A local-development passthrough is explicit; move the engine, configure the real git URL/tag and update snapshot-spec before release | Release |
-| Compatibility and adoption | ShinkaEvolve export/import/shim and multi-objective export/import are implemented and tested against the pinned engines (fake Headless), and ran live in the one-replicate development matrix. Not yet: five-replicate technique ablations and any adoption, Pareto selection's decision, the locked final matrix, and a fifth single-objective development task in the calibration band (four are; `circle-packing-rect-32` saturates). `--llm claude_code`, `copilot_cli`, `codex_app_server` and `openai` exports are generated and their keys checked, but none has run. A configuration key the engine recognizes is not a feature it supports | Phase 3 acceptance |
+| Compatibility and adoption | The pinned native/OpenEvolve/Shinka paths completed 52 live comparison cells with complete histories and shared scoring identities. The fifth task is `strip-packing-75`, not an open choice; current native symbolic regression misses the band (Sol π 0.0736). Still required: calibration, the registered §17.6 feature/configuration/MO study (not automatically 900 one-at-a-time cells), adoption/Pareto/front-inspiration decisions and locked finals. Alternative OpenEvolve provider routes need live evidence or explicit experimental scope. A recognized key is not a fully accepted feature | Phase 3 acceptance |
+| Judge preparation configuration | Closed for initial readiness: the preparer defaults to Gemini 4 Neon, supports explicit overrides and emits fresh fingerprints/deadlines. Twelve serial live model checks pass with no unknown usage; historical Kimi evidence remains unchanged | Reproducible setup, implemented |
 | Asta integration and research workflows | Local passthrough, bundle, skills and adapter exist, including real minimum-version enforcement. Git URL/tag/release and live permission behavior remain open; research workflows and assistant routing remain Phase 4. No upstream skill was edited | Phase 2 acceptance/release and Phase 4 |
 
 ## Trust and operating limits

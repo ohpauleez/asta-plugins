@@ -44,9 +44,15 @@ integration are implemented, with acceptance gates still open. The new **asta-ev
 `evolve-setup`, `evolve`, and `evolve-inspect`, depending on `asta-tools` and `asta-flows`.
 `asta evolve` uses an installed engine or this checkout's local package; set `ASTA_EVOLVE_SOURCE` for another
 engine checkout. No hosted engine repository/tag is configured yet. Install locally with
-`uv tool install /absolute/path/to/asta-plugins/universal-evolve --with headless-cli`.
+`uv tool install '/absolute/path/to/asta-plugins/universal-evolve[headless]'`.
+The SDK and executable are separate: build the pinned upstream main CLI with
+`python3 universal-evolve/scripts/install-headless.py` (Node.js 22+ and npm required), then expose the printed
+executable as `headless` on PATH or pass it with `--headless`. Released `0.8.0` lacks required OpenCode fixes even
+though main reports the same version. See [the engine installation guide](universal-evolve/docs/headless.md).
 Its status and remaining release gates are in
 [universal-evolve/docs/evidence.md](universal-evolve/docs/evidence.md).
+The [current project checklist and calibration/feature-study estimates](universal-evolve/docs/project-status.md)
+separate the completed 52-cell live regression from the still-unrun adoption and locked-final studies.
 
 ## Installation
 

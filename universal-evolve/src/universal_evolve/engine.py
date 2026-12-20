@@ -373,11 +373,7 @@ def start(
     if config["search"]["selection"] != "scalar" and not config.get("objectives"):
         raise EvolveError("pareto_selection_requires_objectives")
     work = configuration.work_root(
-        work_root
-        or Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
-        / "universal-evolve"
-        / "work",
-        allow_project_work_root,
+        work_root or configuration.defaults.work_directory(), allow_project_work_root
     )
     if (
         config["proposer"]["kind"] == "in-session"

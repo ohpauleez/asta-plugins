@@ -2,6 +2,18 @@
 
 Implementation date: 2026-12-12. **Implemented, not fully accepted or released.**
 
+## Current status (2026-12-20)
+
+The fork/version/adapter references below describe the dated Phase 2 milestone, not the current runtime. Supported
+Headless is now the [pinned upstream main build](headless.md); the old native OpenCode adapter remains removed.
+The [52-cell live regression](live-headless-regression.md) and evaluator-launch repair pass, and the latest local
+suite has 860 passes with six runtime-dependent skips. These ten-proposal cooperative-message cells do not replace
+plan Phase 2.7's >=30-proposal in-session runs in both harnesses or >=50-proposal Claude/cooperative-none and
+OpenCode/contained runs. Portable contained authentication, actual files-mode containment, skipped runtime gates
+and hosted CI remain open. See [project-status.md](project-status.md) for the current checklist and estimate.
+
+## Historical Phase 2 evidence
+
 ## Review fixes (2026-12-12)
 
 A code review of this phase found three defects that blocked live contained or long runs, and several smaller ones.
@@ -185,6 +197,7 @@ proposer run, a container mount check or an old-image run as that acceptance.
 
 Remaining release debt also includes earlier independent-model review, full
 Docker/systemd evidence, hosted CI/compat and Phase 0 template acceptance. A
-killed worker may leave its private temporary authentication staging directory;
-cleanup after abrupt process death still needs a dedicated regression. No
+killed worker's authentication-staging cleanup was still open at that date. The
+[2026-12-20 cleanup](cleanup-status.md) adds a pipe-owned trusted guardian and dedicated SIGTERM/SIGKILL regressions;
+it does not close unavailable runtime or live contained-agent acceptance. No
 release, benchmark or new technique-default claim is made here.

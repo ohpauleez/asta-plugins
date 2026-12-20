@@ -1,0 +1,53 @@
+name: Evolve compatibility
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.14']
+    env:
+      UE_REQUIRE_HEADLESS: '1'
+      UE_REQUIRE_COMPAT: '1'
+      UE_OPENCODE_V2_TESTS: '1'
+      UE_HEADLESS_BIN: ${{ github.workspace }}/.evolve-tools/headless/dist/cli.js
+      UV_PYTHON: ${{ matrix.python }}
+      DISABLE_AUTOUPDATER: '1'
+      TMPDIR: ${{ runner.temp }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '^22.20.0'
+      - uses: astral-sh/setup-uv@v4
+      - name: Install locked OpenCode only (no Claude probes or model calls)
+        run: bash scripts/install-ci-clis.sh --opencode-only
+      - name: Build Headless at the SDK pin
+        run: python3 universal-evolve/scripts/install-headless.py --destination .evolve-tools/headless
+      - name: Install pinned SDK and reference engines
+        run: |
+          uv venv --python "${{ matrix.python }}" .evolve-tools/venv
+          python3 universal-evolve/scripts/reference-requirements.py > .evolve-tools/references.txt
+          uv pip install --python .evolve-tools/venv/bin/python -e './universal-evolve[dev,headless,examples]' \
+            -r .evolve-tools/references.txt
+      - name: Check formatting and generated spec
+        run: |
+          .evolve-tools/venv/bin/ruff check universal-evolve
+          .evolve-tools/venv/bin/ruff format --check universal-evolve
+          python3 universal-evolve/scripts/snapshot-spec.py --check
+          python3 universal-evolve/scripts/sync-examples.py --check
+      - name: Run semantic, adapter, SDK/CLI and isolated OpenCode tests
+        run: .evolve-tools/venv/bin/python -m pytest universal-evolve/tests

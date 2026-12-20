@@ -36,11 +36,12 @@ from ..formats import (
     read_regular,
     toml_dump,
 )
+from ..reference_pins import pins
 from . import openevolve
 
 ENGINE = "shinkaevolve"
-PINNED_COMMIT = "9de6a24642f91367ed25af3b3b91619610bbe28d"
-PINNED_VERSION = "0.0.8"
+PINNED_COMMIT = pins()["shinkaevolve"]["revision"]
+PINNED_VERSION = pins()["shinkaevolve"]["version"]
 UNSUPPORTED = 3
 EXTENSIONS = {
     ".py",
@@ -229,10 +230,7 @@ def export(
         },
         "headless": binary,
         "sidecar": str(out / "usage-sidecar.jsonl"),
-        "work_root": str(
-            Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
-            / "universal-evolve/work"
-        ),
+        "work_root": str(configuration.defaults.work_directory()),
         "budget": manifest["budget"],
         "no_cost_limit": bool(no_cost_limit),
         "shinka_timeout": outer,
@@ -662,10 +660,7 @@ def import_run(directory, destination, *, task=None, work_root=None):
         for name in [config["task"]["description"], *config["context"]["files"]]
     }
     work = configuration.work_root(
-        work_root
-        or Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
-        / "universal-evolve"
-        / "work",
+        work_root or configuration.defaults.work_directory(),
         True,
     )
     # Build beside the destination, then rename: a failed import leaves nothing.

@@ -35,6 +35,8 @@ def opencode():
     if not binary or "v2." not in subprocess.check_output(
         [binary, "--version"], text=True
     ):
+        if os.environ.get("UE_REQUIRE_HEADLESS") == "1":
+            pytest.fail("OpenCode V2 required in the Headless compatibility job")
         pytest.skip("OpenCode V2 unavailable")
     return binary
 

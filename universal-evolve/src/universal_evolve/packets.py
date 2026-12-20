@@ -1,7 +1,7 @@
 import difflib
 from pathlib import Path
 
-from . import objectives
+from . import defaults, objectives
 from .errors import EvolveError
 from .evaluation import materialize
 from .formats import dumps, text, timestamp
@@ -197,7 +197,7 @@ def render(
             chunks.append(f"# Inspiration {cid} (inspirations/{cid}/)\n{peer(cid)}")
         return "\n\n".join(chunks) + "\n" if chunks else ""
 
-    maximum = config["proposer"].get("max_prompt_bytes") or 120000
+    maximum = config["proposer"].get("max_prompt_bytes") or defaults.ARGV_PROMPT_BYTES
     if managed and config["proposer"]["kind"] == "headless":
         from .proposers.headless import plan
 
@@ -256,9 +256,18 @@ def render(
             chunks += [
                 f"# Feedback on the parent {primary['id']}",
                 feedback,
-                '# Response\nReturn only JSON: {"schema":"universal-evolve/response/1","summary":"...","files":[{"path":"'
-                + config["candidate"]["paths"][0]
-                + '","content":"complete file"}]}. Use all required interfaces.',
+                "# Response\nReturn only JSON: "
+                + dumps(
+                    {
+                        "schema": "universal-evolve/response/1",
+                        "summary": "...",
+                        "files": [
+                            {"path": path, "content": "complete file"}
+                            for path in config["candidate"]["paths"]
+                        ],
+                    }
+                )
+                + ". Include every candidate path and use all required interfaces.",
             ]
         else:
             chunks += [

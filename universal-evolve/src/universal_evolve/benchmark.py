@@ -25,11 +25,12 @@ from collections import deque
 from pathlib import Path
 from urllib.request import pathname2url
 
-from . import __version__, evaluation, selection, slots
-from .config import input_files, load, work_root
+from . import __version__, evaluation, headless_runtime, selection, slots
+from .config import evaluation_budget, input_files, load, work_root
 from .errors import EvolveError
 from .formats import atomic_write, dumps, loads, timestamp
 from .projector import run_record
+from .proposers import headless
 from .store import empty_state
 
 ARMS = {"native-message", "native-files", "openevolve", "shinkaevolve"}
@@ -156,6 +157,7 @@ def manifest(path):
         "cell_model_calls",
         "order",
         "estimates",
+        "feature_study",
     }
     if (
         not isinstance(value, dict)
@@ -234,6 +236,23 @@ def manifest(path):
         raise EvolveError("benchmark_matrix_is_empty", 3)
     if "authorize" in value and type(value["authorize"]) is not bool:
         raise EvolveError("invalid_benchmark_authorization", 3)
+    if "feature_study" in value:
+        binding = value["feature_study"]
+        if (
+            not isinstance(binding, dict)
+            or set(binding) != {"schema", "campaign", "design_sha256"}
+            or binding.get("schema") != "universal-evolve/feature-study/1"
+            or not isinstance(binding.get("campaign"), str)
+            or not binding["campaign"]
+            or not isinstance(binding.get("design_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", binding["design_sha256"])
+        ):
+            raise EvolveError("invalid_feature_study_binding", 3)
+        if (
+            value.get("agent", "opencode") != "opencode"
+            or value.get("billing", "subscription") != "subscription"
+        ):
+            raise EvolveError("feature_study_requires_opencode_subscription", 3)
     if "timeout_seconds" in value and (
         type(value["timeout_seconds"]) is not int or value["timeout_seconds"] <= 0
     ):
@@ -280,6 +299,10 @@ def manifest(path):
             raise EvolveError("invalid_benchmark_reference", 3)
     if len({t["name"] for t in value["tasks"]}) != len(value["tasks"]):
         raise EvolveError("duplicate_benchmark_task", 3)
+    if "feature_study" in value and any(
+        "reference_fitness" not in t for t in value["tasks"]
+    ):
+        raise EvolveError("feature_study_requires_fixed_references", 3)
     task_names = [t["name"] for t in value["tasks"]]
     for arm in value["arms"]:
         named = arm.get("techniques") if isinstance(arm, dict) else None
@@ -386,9 +409,62 @@ def cell_calls(spec, arm):
     return spec.get("cell_model_calls", CELL_MODEL_CALLS)
 
 
-def features(arm):
+def native_proposer_overrides(spec, arm):
+    """Start-time auxiliary calls must use the same explicit route as run()."""
+    from .defaults import HEADLESS
+
+    mode = "message" if arm["kind"] == "native-message" else "files"
+    values = {
+        "kind": "headless",
+        "agent": spec.get("agent", HEADLESS["agent"]),
+        "model": spec["model"],
+        "effort": spec.get("effort", HEADLESS["effort"]),
+        "billing": spec.get("billing", HEADLESS["billing"]),
+        "mode": mode,
+        "profile": "cooperative" if mode == "message" else "contained",
+        "concurrency": cell_calls(spec, arm),
+    }
+    return [f"proposer.{key}={dumps(value)}" for key, value in values.items()]
+
+
+def features(arm, task_name=None):
     """Every registration, on when the arm names it."""
-    return {name: name in arm.get("techniques", []) for name in TECHNIQUE_SWITCHES}
+    keys = (
+        [_override_key(item) for item in cell_overrides(arm, task_name)]
+        if task_name is not None
+        else None
+    )
+    return {
+        name: name in arm.get("techniques", [])
+        and (
+            keys is None
+            or any(key == switch or key.startswith(switch + ".") for key in keys)
+        )
+        for name, switch in TECHNIQUE_SWITCHES.items()
+    }
+
+
+def effective_features(config):
+    """Configured switches, including the inverse default-on capability."""
+    result = {}
+    enums = {
+        "exploit-preset": "exploit",
+        "cost-aware-ucb": "ucb",
+        "behavior-dedup": "behavior",
+        "pareto-selection": "pareto",
+    }
+    for name, switch in TECHNIQUE_SWITCHES.items():
+        value = config
+        for key in switch.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        result[name] = (
+            value is False
+            if name == "front-inspirations-off"
+            else value == enums[name]
+            if name in enums
+            else bool(value)
+        )
+    return result
 
 
 def arm_tasks(spec, arm):
@@ -1498,6 +1574,26 @@ def _join(threads):
                 continue
 
 
+def campaign_runtime(binary, wrapper):
+    """Recorded before new calls; historical campaigns are never relabelled."""
+    sdk = headless_runtime.sdk_provenance() or {}
+    from .provenance import engine_artifact
+
+    return {
+        "cli": headless_runtime.cli_provenance(binary, os.environ),
+        "sdk": {key: sdk.get(key) for key in ("version", "revision")},
+        "wrapper_sha256": hashlib.sha256(wrapper.read_bytes()).hexdigest(),
+        "supported_source": headless_runtime.sdk_pin(),
+        "engine_artifact": engine_artifact(),
+        "engine_sources": {
+            name: hashlib.sha256(
+                Path(__file__).with_name(name).read_bytes()
+            ).hexdigest()
+            for name in ("engine.py", "evaluation.py", "runner.py")
+        },
+    }
+
+
 def _run(manifest_path, directory, *, allow_final=False):
     spec = manifest(manifest_path)
     parent = Path(manifest_path).resolve().parent
@@ -1543,9 +1639,9 @@ def _run(manifest_path, directory, *, allow_final=False):
         or r.get("measures", {}).get("usage", {}).get("unknown_cost_records", 0)
         for r in results
     )
-    root = work_root(
-        Path(spec.get("work_root", str(Path.home() / ".cache/universal-evolve/work")))
-    )
+    from .defaults import work_directory
+
+    root = work_root(Path(spec.get("work_root", str(work_directory()))))
     binary = (
         str(Path(spec.get("headless", "headless")).resolve())
         if Path(spec.get("headless", "headless")).is_file()
@@ -1564,6 +1660,28 @@ def _run(manifest_path, directory, *, allow_final=False):
         + ',LANG="C.UTF-8"}'
     )
     wrapper_source = Path(__file__).with_name("templates") / "opencode_no_tools.py"
+    runtime = campaign_runtime(binary, wrapper_source)
+    from .provenance import task_artifact
+
+    task_sources = {}
+    for task in spec["tasks"]:
+        try:
+            task_sources[task["name"]] = task_artifact(Path(task["path"]))
+        except (EvolveError, OSError) as exc:
+            if "feature_study" in spec:
+                raise EvolveError(
+                    "feature_task_preflight_failed: " + str(exc), 3
+                ) from exc
+            task_sources[task["name"]] = {"error": str(exc)}
+    runtime_changed = (
+        state_path.exists() and previous.get("headless_runtime") != runtime
+    )
+    runtime_changed |= (
+        state_path.exists() and previous.get("task_artifacts") != task_sources
+    )
+    recorded_runtime = (
+        previous.get("headless_runtime") if state_path.exists() else runtime
+    )
     estimates_path = parent / spec["estimates"] if spec.get("estimates") else None
     table = load_estimates(estimates_path) if estimates_path else None
     ordered = cell_order(spec, table)
@@ -1615,6 +1733,15 @@ def _run(manifest_path, directory, *, allow_final=False):
                 "unknown_usage": unknown,
                 "complete": complete,
                 "design": design(spec),
+                "headless_runtime": recorded_runtime,
+                "task_artifacts": previous.get("task_artifacts", task_sources)
+                if state_path.exists()
+                else task_sources,
+                **(
+                    {"feature_study": spec["feature_study"]}
+                    if "feature_study" in spec
+                    else {}
+                ),
             }
             if scheduler:
                 state["scheduler"] = scheduler
@@ -1645,7 +1772,7 @@ def _run(manifest_path, directory, *, allow_final=False):
             row["technique"] = arm["technique"]
         elif arm["techniques"]:
             row["techniques"] = list(arm["techniques"])
-        row["features"] = features(arm)
+        row["features"] = features(arm, task["name"])
         if cell_overrides(arm, task["name"]):
             row["switches"] = cell_overrides(arm, task["name"])
         row["cell_model_calls"] = cell_calls(spec, arm)
@@ -1702,6 +1829,12 @@ def _run(manifest_path, directory, *, allow_final=False):
     def execute(task, arm, replicate, row, cap, cell):
         """Run one cell; return (observed cost, whether its usage is unknown)."""
         _stopping()
+        if runtime_changed:
+            row.update(
+                status="not_run",
+                reason="benchmark_headless_runtime_changed_or_unrecorded: start a fresh campaign",
+            )
+            return 0, False
         spent, missing_usage = 0, False
         cell.mkdir()
         run_path = cell / "run"
@@ -1710,6 +1843,13 @@ def _run(manifest_path, directory, *, allow_final=False):
         row["cost_cap_usd"] = cap
         try:
             task_path = Path(task["path"])
+            if campaign_runtime(binary, wrapper_source) != runtime:
+                raise EvolveError("benchmark_engine_changed_before_dispatch", 3)
+            if (
+                "error" not in task_sources[task["name"]]
+                and task_artifact(task_path) != task_sources[task["name"]]
+            ):
+                raise EvolveError("benchmark_task_changed_before_dispatch", 3)
             replicate_seed = spec.get("seed", 0) + replicate
             drawn = (task_path / "draw-target.py").is_file()
             if drawn:
@@ -1720,12 +1860,13 @@ def _run(manifest_path, directory, *, allow_final=False):
                 raise EvolveError("k_module_requires_draw_target", 3)
             overrides = [
                 f"budget.proposals={spec['proposals']}",
-                f"budget.evaluations={max(100, spec['proposals'] * 20)}",
                 f"budget.cost_usd={cap}",
                 "budget.cost_bases=" + dumps(spec["cost_bases"]),
                 *cell_overrides(arm, task["name"]),
                 frozen_environment,
             ]
+            if arm["kind"].startswith("native-"):
+                overrides.extend(native_proposer_overrides(spec, arm))
             if drawn:
                 # The secret target stays outside execute's view. Every
                 # arm, so all evaluate under one identity.
@@ -1741,6 +1882,14 @@ def _run(manifest_path, directory, *, allow_final=False):
                     "evaluation.pass_env="
                     + json.dumps(sorted({*base["evaluation"]["pass_env"], slots.ENV}))
                 )
+            path, config = load(task_path, tuple(overrides))
+            if "feature_study" in spec and effective_features(config) != features(
+                arm, task["name"]
+            ):
+                raise EvolveError("feature_switches_differ_from_registered_arm", 3)
+            overrides.append(
+                f"budget.evaluations={evaluation_budget(config, spec['proposals'])}"
+            )
             path, config = load(task_path, tuple(overrides))
             # Every arm of a task (and replicate, for drawn targets) must
             # score candidates the same way; checked before any dispatch.
@@ -1782,11 +1931,7 @@ def _run(manifest_path, directory, *, allow_final=False):
                 wrapper = cell / "opencode-no-tools"
                 wrapper.write_bytes(wrapper_source.read_bytes())
                 wrapper.chmod(0o755)
-                if environment.get("HEADLESS_AGENT_BIN"):
-                    environment["UNIVERSAL_EVOLVE_OPENCODE_BIN"] = environment[
-                        "HEADLESS_AGENT_BIN"
-                    ]
-                environment["HEADLESS_AGENT_BIN"] = str(wrapper)
+                environment = headless.no_tools_environment(environment, wrapper)
                 # run.json's proposer preflight records Headless's own
                 # read-only invocation; the wrapper replaces that policy.
                 row["proposer_tool_policy"] = {
@@ -1827,23 +1972,44 @@ def _run(manifest_path, directory, *, allow_final=False):
                         raise EvolveError("contained_proposer_runtime_unavailable", 3)
                 _stopping()
                 launched = spending = True
-                _step(
-                    [
-                        *command,
-                        "start",
-                        str(path),
-                        "--run",
-                        str(run_path),
-                        "--work-root",
-                        str(root),
-                        "--rng-seed",
-                        str(replicate_seed),
-                        *flags,
-                    ],
-                    environment,
-                    STEP_SECONDS,
-                    steps,
-                )
+                try:
+                    _step(
+                        [
+                            *command,
+                            "start",
+                            str(path),
+                            "--run",
+                            str(run_path),
+                            "--work-root",
+                            str(root),
+                            "--rng-seed",
+                            str(replicate_seed),
+                            "--headless",
+                            binary,
+                            *flags,
+                        ],
+                        environment,
+                        STEP_SECONDS,
+                        steps,
+                    )
+                except subprocess.CalledProcessError as exc:
+                    # This exact guard is before run publication and every model
+                    # call in engine.start. Do not generalize to missing run data:
+                    # an arbitrary failure can have spent money.
+                    reason = _last_error(steps)
+                    if (
+                        exc.returncode == 7
+                        and not run_path.exists()
+                        and reason
+                        == "diverse_seeds_require_explicit_headless_and_cost_limit"
+                    ):
+                        launched = spending = False
+                        row["predispatch_refusal"] = {
+                            "reason": reason,
+                            "usage_status": "not_applicable",
+                        }
+                        raise EvolveError(reason, 7) from exc
+                    raise
                 argv = [
                     *command,
                     "run",

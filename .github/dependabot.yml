@@ -12,3 +12,7 @@ updates:
       cronjob: "17 8 * * *"
     cooldown:
       default-days: 0
+  - package-ecosystem: npm
+    directory: /ci-tools/opencode
+    schedule:
+      interval: weekly

@@ -33,12 +33,13 @@ from ..formats import (
     text,
     timestamp,
 )
+from ..reference_pins import pins
 from ..store import next_id, usage
 from ..store import values as documents
 
 ENGINE = "openevolve"
-PINNED_COMMIT = "e833158b1732a8cbad19eb1893212495ef9ff194"
-PINNED_VERSION = "0.4.1"
+PINNED_COMMIT = pins()["openevolve"]["revision"]
+PINNED_VERSION = pins()["openevolve"]["version"]
 UNSUPPORTED = 3
 # The fields of OpenEvolve's configuration dataclasses at the pinned commit
 # (openevolve/config.py). OpenEvolve's loader drops unknown keys silently, so
@@ -456,6 +457,7 @@ def export(
                 "max_prompt_bytes",
                 "acp_agent",
                 "acp_command",
+                "docker_image",
             )
         },
         "budget": {
@@ -759,10 +761,7 @@ def import_run(
     # Before the run exists: a refusal must not leave a half-imported record.
     check_import(config, manifest, export_dir, programs, seeds)
     work = configuration.work_root(
-        work_root
-        or Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
-        / "universal-evolve"
-        / "work",
+        work_root or configuration.defaults.work_directory(),
         True,
     )
     store = engine._create_run(

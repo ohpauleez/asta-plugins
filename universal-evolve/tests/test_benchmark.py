@@ -384,6 +384,77 @@ def test_interrupted_cell_is_measured_even_after_unknown_usage(
 
 
 @pytest.mark.parametrize(
+    "reason,created,unknown",
+    [
+        ("diverse_seeds_require_explicit_headless_and_cost_limit", False, False),
+        ("other_failure", False, True),
+        ("diverse_seeds_require_explicit_headless_and_cost_limit", True, True),
+    ],
+)
+def test_native_start_route_and_narrow_predispatch_accounting(
+    task, tmp_path, monkeypatch, reason, created, unknown
+):
+    from universal_evolve.config import load
+
+    path = live_manifest(
+        tmp_path,
+        [{"name": "task", "path": str(task)}],
+        [
+            {
+                "name": "aux",
+                "kind": "native-message",
+                "technique": "diverse-seeds",
+                "set": ["search.init.diverse_seeds=true"],
+            }
+        ],
+        headless=str(FAKE),
+        effort="minimal",
+    )
+
+    def step(argv, env, timeout, log):
+        assert "start" in argv and argv[argv.index("--headless") + 1] == str(FAKE)
+        overrides = tuple(argv[i + 1] for i, arg in enumerate(argv) if arg == "--set")
+        _, config = load(task, overrides)
+        assert (
+            config["proposer"]["kind"] == "headless"
+            and config["proposer"]["model"] == "test"
+        )
+        assert (
+            config["proposer"]["mode"] == "message"
+            and config["proposer"]["profile"] == "cooperative"
+        )
+        assert config["proposer"]["effort"] == "minimal"
+        if created:
+            Path(argv[argv.index("--run") + 1]).mkdir()
+        log.write_text("Error: " + reason + "\n")
+        raise subprocess.CalledProcessError(7, argv)
+
+    monkeypatch.setattr(benchmark, "_step", step)
+    original_popen = benchmark.subprocess.Popen
+
+    def no_model(argv, *args, **kwargs):
+        if argv[-1:] == ["--version"]:
+            return original_popen(argv, *args, **kwargs)
+        pytest.fail("a model/cell process should not dispatch")
+
+    monkeypatch.setattr(
+        benchmark.subprocess,
+        "Popen",
+        no_model,
+    )
+    out = tmp_path / "matrix"
+    benchmark.run(path, out)
+    recorded = loads((out / "matrix.json").read_bytes())
+    assert recorded["unknown_usage"] is unknown
+    if not unknown:
+        assert recorded["results"][0]["status"] == "skipped"
+        assert (
+            recorded["results"][0]["predispatch_refusal"]["usage_status"]
+            == "not_applicable"
+        )
+
+
+@pytest.mark.parametrize(
     "item, ok",
     [
         ('proposer.models=[{model="a"},{model="b"}]', True),
@@ -433,12 +504,16 @@ def test_identity_mismatch_across_arms_stops_before_dispatch(
         ],
     )
     calls = no_dispatch(monkeypatch)
+    from universal_evolve.provenance import task_artifact
+
     out = tmp_path / "matrix"
     out.mkdir()
     (out / "matrix.json").write_text(
         dumps(
             {
                 "manifest_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "headless_runtime": benchmark.campaign_runtime("headless", WRAPPER),
+                "task_artifacts": {"task": task_artifact(task)},
                 "results": [
                     {
                         "task": "task",
@@ -455,6 +530,37 @@ def test_identity_mismatch_across_arms_stops_before_dispatch(
     other = loads((out / "matrix.json").read_bytes())["results"][1]
     assert other["status"] == "skipped" and not calls
     assert other["reason"].startswith("evaluation_identity_differs_across_arms")
+
+
+@pytest.mark.parametrize("recorded", [None, {"old": "runtime"}])
+def test_existing_campaign_cannot_dispatch_with_changed_or_unknown_runtime(
+    task, tmp_path, monkeypatch, recorded
+):
+    path = live_manifest(
+        tmp_path,
+        [{"name": "task", "path": str(task)}],
+        [{"name": "base", "kind": "native-message"}],
+    )
+    out = tmp_path / "matrix"
+    out.mkdir()
+    (out / "matrix.json").write_text(
+        dumps(
+            {
+                "manifest_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "results": [],
+                "headless_runtime": recorded,
+            }
+        )
+    )
+    calls = no_dispatch(monkeypatch)
+    benchmark.run(path, out)
+    record = loads((out / "matrix.json").read_bytes())
+    assert record["headless_runtime"] == recorded
+    row = record["results"][0]
+    assert row["status"] == "not_run" and row["reason"].startswith(
+        "benchmark_headless_runtime_changed_or_unrecorded"
+    )
+    assert not calls and not (out / "task-base-0").exists()
 
 
 def test_cells_record_identity_and_the_wrappers_effective_policy(

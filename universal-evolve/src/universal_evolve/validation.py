@@ -32,6 +32,8 @@ def eval_once(
     counter=None,
     protect=False,
     expect_identity=None,
+    rng_seed=0,
+    candidate_id="c-000001",
 ):
     """The full development plan for one candidate, without a run.
 
@@ -40,6 +42,9 @@ def eval_once(
     evaluator refuses with exit 6 instead of scoring under a different identity.
     """
     root, config = configuration.load(task, overrides)
+    # Placeholders become subprocess arguments under a different cwd. Relative
+    # output paths would otherwise be resolved twice inside scratch/.
+    destination = destination.expanduser().resolve()
     evaluation.preflight(config)
     files = read_tree(
         candidate, config["candidate"]["paths"], config["candidate"]["max_bytes"]
@@ -94,7 +99,7 @@ def eval_once(
             destination / lid,
             stage=stage,
             repeat=repeat,
-            seed=evaluation.evaluation_seed(0, "c-000001", stage, repeat),
+            seed=evaluation.evaluation_seed(rng_seed, candidate_id, stage, repeat),
             run_id=rid,
             lid=lid,
         )
@@ -105,6 +110,7 @@ def eval_once(
         schema="universal-evolve/evaluation/1",
         evaluation_identity=baseline,
         candidate_identity=identity(files),
+        evaluation_seed_basis={"rng_seed": rng_seed, "candidate_id": candidate_id},
         restored=restored,
         integrity=("split" if "execute" in config["evaluate"] else "single")
         + "/"

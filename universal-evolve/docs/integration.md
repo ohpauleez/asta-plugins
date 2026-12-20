@@ -35,15 +35,16 @@ Use `start`, then `run`. The runner holds `run.lock`, but other processes may as
 Headless files/cooperative requires explicit `--trust-local`. Contained Headless requires a working Docker
 interface (a compatible Podman service/client is usable); no fallback. A contained worker runs with only a filtered
 environment: the operator's other credentials and harness variables never reach Headless. Only named
-authentication files are staged, not host plugins/settings or OpenCode's session database. OpenCode v1's
-`auth.json` reaches the container only with the Headless fork's `opencode-docker-auth-seed` capability; OpenCode
-v2's database login is not portable, so use a container login or API-key variables. The image's native agent
-version must also be checked before live acceptance.
+authentication files are staged, not host plugins/settings or OpenCode's session database. Pinned upstream does not
+seed OpenCode's `auth.json`; ephemeral container authentication needs supported API-key variables. With an explicit
+digest-pinned `docker_image`, preflight probes the actual image's native version, never the host's. Otherwise the
+default image's version is unverified and cannot establish OpenCode v2 acceptance.
 
-OpenCode v2 needs the Headless fork (0.7.1, capability `opencode-v2`); preflight refuses upstream 0.7.0. The fork
-runs v2 with `--standalone`, because v2's shared background service ignores the read-only permissions Headless
-supplies. With the fork, `HEADLESS_AGENT_BIN` can wrap a cooperative agent's executable (for example in
-bubblewrap); Headless refuses it with `--docker`, and contained workers drop it.
+OpenCode needs the [pinned upstream main build](headless.md), not released 0.8.0 (which reports the same version).
+Preflight checks the printed command and policies, not fork markers. Binary replacement uses `OPENCODE_CLI_BIN`;
+local execution containment uses `HEADLESS_EXEC_WRAPPER`, a distinct command-prefix API that cannot combine with
+Docker. Obsolete `HEADLESS_AGENT_BIN` fails rather than being ignored. Read-only is not tool-free or host isolation,
+and higher-precedence configuration can override inline policies.
 
 `tell` stores its safely read raw response in `submissions/s-*/`, with the path and candidate-style byte hash
 on the packet, before protected-region restoration. A managed message response is already published with its
@@ -304,9 +305,9 @@ component checkpoints usage before and after dispatch so later scorer errors do
 not erase reported or missing usage. Keep the judge's timeout plus 63 s of margin
 inside `score_timeout`.
 
-Claude/Codex use Headless `--allow none`. OpenCode requires the compatible local
-fork plus the no-tools wrapper (`templates/opencode_no_tools.py`) as
-`HEADLESS_AGENT_BIN`; read-only is **not** tool-free. The wrapper starts its own
+Claude/Codex use Headless `--allow none`. OpenCode requires pinned upstream main
+plus the no-tools wrapper (`templates/opencode_no_tools.py`) as
+`OPENCODE_CLI_BIN`; read-only is **not** tool-free. The wrapper starts its own
 authenticated server with an empty configuration directory, deny policies for
 tools, MCP servers, plugins, skills and web search, and sharing off; it checks
 that the server is its own and loaded only that configuration, waits for the exact
@@ -315,10 +316,13 @@ requested model, does not substitute it, and never falls back to another server
 credential. Tool policy does not imply host filesystem confidentiality for
 cooperative candidates.
 
-`scripts/prepare-phase3.py` generates a judge example with pinned Kimi max and
-separate final inputs, plus Sol-high Banking77 classification and both declared-
+`scripts/prepare-phase3.py` generates a judge example with pinned Gemini 4 Neon and
+separate final inputs, plus Luna Banking77 classification and both declared-
 objective development tasks. Preparation makes no model calls; model-call
 authorization must be reviewed separately from the campaign spending threshold.
+Explicit `--judge-*` and `--classifier-*` model/agent/effort/timeout arguments override shared defaults without
+fallback. Fresh settings pin effective model, prompt, wrapper and build; phase deadlines derive from bounded
+preflight, call and cleanup work. See [initial-readiness cleanup](cleanup-status.md).
 
 ---
 
@@ -614,7 +618,7 @@ It never reports a score; the engine evaluates what it writes.
 
 ### 6.2 Headless
 
-`universal_evolve.proposers.headless` implements plan §7.3 against Headless 0.7.0:
+`universal_evolve.proposers.headless` implements plan §7.3 against the upstream main pin in `pyproject.toml`:
 
 - **`plan(proposer_config, trust_local=False)`** resolves `[proposer]` to an allowed combination, or refuses with
   exit 7:
@@ -629,9 +633,10 @@ It never reports a score; the engine evaluates what it writes.
 
   Prompts go on stdin for Claude, Codex, Gemini and ACP, so their limit is 400,000 bytes; OpenCode, Pi, Cursor and
   Antigravity get the prompt as one argument, limited to 120,000 bytes.
-- **`preflight(invocation, workspace)`** checks the Headless version (0.7.0 or later), the SDK protocol, the agent in
+- **`preflight(invocation, workspace)`** checks the Headless version (0.8.0 or later, insufficient on its own), the SDK protocol, the agent in
   `headless --check` (Claude Code 2.1.299 or later for `--allow none`), Docker when contained, and the effective
-  command from `--print-command --json`, without running the agent. Its result belongs in `run.json`.
+  command and OpenCode contract from `--print-command --json`, without running the agent. Its result, supported pin
+  and installed CLI/SDK provenance belong in `run.json`. The [installation guide](headless.md) explains the gate.
 - **`cli_args`** and **`sdk_kwargs`** are the exact option mapping. The SDK sends the prompt on stdin and billing in
   `HEADLESS_BILLING`; the CLI uses `--prompt-file` and `--billing`. A test checks that both produce the same flags.
 - **Billing.** Claude and Codex default to `subscription`, so paid fallback is never used unless you choose `auto`
@@ -644,5 +649,6 @@ It never reports a score; the engine evaluates what it writes.
   raw object kept. Token counts are `null` unless Headless reports `usageStatus: reported`, and a cost needs a known
   basis. The `prompt` template ships a copy of the same file for its evaluator.
 
-`tests/fakes/headless` is a fake `headless` 0.7.0 that enforces the rules above, so the library is tested without
-an agent or any spend.
+`tests/fakes/headless` mirrors upstream main without fictitious capability features. `tests/test_headless_upstream.py`
+also drives the real pinned CLI and SDK against stub native agents at zero spend. Docker stubs prove command
+construction only, not containment.

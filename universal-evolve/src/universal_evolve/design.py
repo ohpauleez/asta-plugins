@@ -1,16 +1,21 @@
 """The pre-registered experiment that decides v1 feature defaults (plan §17.6).
 
 A resolution-IV 2^(8-4) fractional factorial screens eight engine-generic features at
-once: each of 16 configurations turns on a fixed subset, and every main effect is
-estimated from all cells, clear of two-factor interactions. Features that need a
+once. The raw fraction separates main effects from two-factor interactions;
+implications change the actual feature columns, whose rank must be checked. Features that need a
 second model or task descriptors are separate configurations against the same
 baseline. Each task is analysed by ordinary least squares on the features that were
 actually active; intervals are Student-t, with no dependency beyond the standard
 library.
 """
 
+import hashlib
 import math
 from itertools import product
+
+from .errors import EvolveError
+from .formats import dumps
+from .headless_usage import BASES
 
 # 2^(8-4), resolution IV: base columns A-D, generators E = BCD, F = ACD, G = ABC, H = ABD.
 BASE = ("A", "B", "C", "D")
@@ -266,14 +271,30 @@ def arms(spec, campaign):
 
 # The pre-registered analysis (plan §17.6).
 
-REPLICATE_TERMS = [f"replicate:{r}" for r in range(1, 10)]
+
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
 
 
 def _complete(row):
     m = row.get("measures") or {}
+    usage = m.get("usage") or {}
+    if not isinstance(usage, dict) or not isinstance(usage.get("by_status", {}), dict):
+        return False
     return (
         row.get("status") == "completed"
+        and row.get("mode") == "live"
+        and row.get("phase") == "development"
         and m.get("budget_complete") is True
+        and m.get("history_complete") is True
+        and type(usage.get("unknown_cost_records")) is int
+        and usage["unknown_cost_records"] == 0
+        and not usage.get("by_status", {}).get("missing", 0)
+        and isinstance(usage.get("cost_by_basis"), dict)
+        and set(usage["cost_by_basis"]) <= set(BASES)
+        and all(_number(v) and v >= 0 for v in usage["cost_by_basis"].values())
+        and _number(m.get("valid_rate"))
+        and 0 <= m["valid_rate"] <= 1
         and not m.get("final")
     )
 
@@ -295,17 +316,20 @@ def _per_proposal(row, key):
     return launches / proposals if proposals and launches else None
 
 
-def _fit(rows, features, measure, log=False):
+def _fit(rows, features, measure, log=False, *, level=0.9):
     """OLS of a per-cell measure on the active features and replicate blocks."""
     observations = []
+    replicate_terms = [
+        f"replicate:{r}" for r in sorted({row["replicate"] for row in rows}) if r != 0
+    ]
     for row in rows:
         value = measure(row)
-        if value is None or (log and value <= 0):
+        if not _number(value) or (log and value <= 0):
             return None
         terms = _active(row, features)
-        terms.update({t: row["replicate"] == int(t[10:]) for t in REPLICATE_TERMS})
+        terms.update({t: row["replicate"] == int(t[10:]) for t in replicate_terms})
         observations.append((terms, math.log(value) if log else value))
-    fit = ols(observations, [*features, *REPLICATE_TERMS])
+    fit = ols(observations, [*features, *replicate_terms], level=level)
     return None if fit is None else {f: fit[f] for f in features}
 
 
@@ -323,8 +347,21 @@ def _rows(results, task, arms, planned):
     rows = [r for r in results if r["task"] == task and r.get("arm") in arms]
     expected = {k for k in planned or () if k[0] == task and k[1] in arms}
     recorded = {(r["task"], r["arm"], r["replicate"]) for r in rows}
-    if not rows or expected - recorded or any(not _complete(r) for r in rows):
+    if (
+        not rows
+        or recorded != expected
+        or len(rows) != len(recorded)
+        or any(not _complete(r) for r in rows)
+    ):
         return None
+    for replicate in {r["replicate"] for r in rows}:
+        identities = {
+            r.get("scoring_identity") for r in rows if r["replicate"] == replicate
+        }
+        if len(identities) != 1 or not all(
+            isinstance(i, str) and i for i in identities
+        ):
+            return None
     return rows
 
 
@@ -335,10 +372,40 @@ def analyse(results, spec, *, planned=None):
     whose planned native cells did not all complete is not analysed, and every
     decision that needs it is ``insufficient_evidence``; nothing is imputed.
     """
+    if planned is None:
+        deciding = deciding_campaign(spec)
+        planned = planned_cells(arms(spec, deciding))
+    planned = set(planned)
+    deciding = spec["campaigns"][deciding_campaign(spec)]
+    if deciding.get("model") and any(
+        row.get("model") != deciding["model"] or row.get("effort") != deciding["effort"]
+        for row in results
+    ):
+        raise EvolveError("feature_results_wrong_deciding_model", 3)
+    seen = set()
+    for row in results:
+        if not isinstance(row, dict) or not isinstance(row.get("measures", {}), dict):
+            raise EvolveError("malformed_feature_cell", 3)
+        if (
+            not isinstance(row.get("task"), str)
+            or not isinstance(row.get("arm"), str)
+            or not isinstance(row.get("features", {}), dict)
+            or any(type(v) is not bool for v in row.get("features", {}).values())
+        ):
+            raise EvolveError("malformed_feature_cell", 3)
+        key = (row.get("task"), row.get("arm"), row.get("replicate"))
+        if type(key[2]) is not int or key not in planned:
+            raise EvolveError("unplanned_feature_cell: " + str(key), 3)
+        if key in seen:
+            raise EvolveError("duplicate_feature_cell: " + str(key), 3)
+        seen.add(key)
     settings, tasks, rules = spec["settings"], spec["tasks"], spec["rules"]
+    from functools import partial
+
+    estimate = partial(_fit, level=rules.get("level", 0.9))
     generic = list(spec["factorial"]["letters"].values())
     configured = sorted({f for c in spec["configurations"] for f in c["features"]})
-    arm_names = {r.get("arm") for r in results}
+    arm_names = {key[1] for key in planned}
     native = {"v0"} | {a for a in arm_names if str(a).startswith("ff-")}
     native |= {c["name"] for c in spec["configurations"]}
     fits, missing = {}, []
@@ -353,13 +420,17 @@ def analyse(results, spec, *, planned=None):
             if task in settings[f].get("applies_to", tasks["adoption"])
         ]
         fits[task] = {
-            "progress": _fit(rows, features, lambda r: r["measures"].get("progress")),
-            "valid_rate": _fit(
+            "progress": estimate(
+                rows, features, lambda r: r["measures"].get("progress")
+            ),
+            "valid_rate": estimate(
                 rows, features, lambda r: r["measures"].get("valid_rate")
             ),
-            "tokens": _fit(rows, features, lambda r: _per_proposal(r, "tokens"), True),
-            "cost": _fit(rows, features, lambda r: _per_proposal(r, "cost"), True),
-            "launches": _fit(
+            "tokens": estimate(
+                rows, features, lambda r: _per_proposal(r, "tokens"), True
+            ),
+            "cost": estimate(rows, features, lambda r: _per_proposal(r, "cost"), True),
+            "launches": estimate(
                 rows, features, lambda r: _per_proposal(r, "launches"), True
             ),
         }
@@ -388,7 +459,20 @@ def analyse(results, spec, *, planned=None):
                 "cost": _ratio((fit["cost"] or {}).get(feature)),
                 "launches": _ratio((fit["launches"] or {}).get(feature)),
             }
-        if any(v["progress"] is None for v in per_task.values()):
+        required = ["progress", "valid_rate"]
+        if kind == "progress":
+            required.append("tokens")
+        elif kind == "efficiency":
+            required.append(
+                "launches" if settings[feature].get("saves") == "evaluator" else "cost"
+            )
+        if (
+            any(v[key] is None for v in per_task.values() for key in required)
+            or kind == "configuration"
+            and any(
+                v["tokens"] is None and v["cost"] is None for v in per_task.values()
+            )
+        ):
             decisions[feature] = {
                 "decision": "insufficient_evidence",
                 "rule": kind,
@@ -464,9 +548,10 @@ def analyse(results, spec, *, planned=None):
 
 def _multiobjective(results, spec, planned):
     factors, rules = spec["multiobjective"]["factors"], spec["rules"]
-    arms = {"v0"} | {
-        r.get("arm") for r in results if str(r.get("arm")).startswith("mo-")
-    }
+    from functools import partial
+
+    estimate = partial(_fit, level=rules.get("level", 0.9))
+    arms = {"v0"} | {key[1] for key in planned if key[1].startswith("mo-")}
     per_task, missing = {}, []
     for task in spec["tasks"]["multiobjective"]:
         rows = _rows(results, task, arms, planned)
@@ -474,16 +559,18 @@ def _multiobjective(results, spec, planned):
             missing.append(task)
             continue
         per_task[task] = {
-            "hypervolume": _fit(
+            "hypervolume": estimate(
                 rows, factors, lambda r: r["measures"].get("hypervolume")
             ),
-            "best_combined_score": _fit(
+            "best_combined_score": estimate(
                 rows, factors, lambda r: r["measures"].get("best_combined_score")
             ),
-            "valid_rate": _fit(
+            "valid_rate": estimate(
                 rows, factors, lambda r: r["measures"].get("valid_rate")
             ),
-            "tokens": _fit(rows, factors, lambda r: _per_proposal(r, "tokens"), True),
+            "tokens": estimate(
+                rows, factors, lambda r: _per_proposal(r, "tokens"), True
+            ),
         }
     decisions = {}
     for factor in factors:
@@ -499,7 +586,12 @@ def _multiobjective(results, spec, planned):
             t: {name: (fit or {}).get(factor) for name, fit in fits.items()}
             for t, fits in per_task.items()
         }
-        if any(v["hypervolume"] is None for v in tasks.values()):
+        required = (
+            ["hypervolume"]
+            if kind == "capability_off"
+            else ["hypervolume", "best_combined_score", "valid_rate", "tokens"]
+        )
+        if any(v[key] is None for v in tasks.values() for key in required):
             decisions[factor] = {
                 "decision": "insufficient_evidence",
                 "rule": kind,
@@ -576,6 +668,7 @@ def manifest(spec, campaign, base):
     missing = names - {t["name"] for t in base["tasks"]}
     if missing:
         raise ValueError("base manifest lacks tasks: " + ", ".join(sorted(missing)))
+    cap = base.get("cost_usd", plan["cost_usd"])
     return {
         **{k: v for k, v in base.items() if k not in {"arms", "tasks"}},
         "phase": "development",
@@ -583,12 +676,277 @@ def manifest(spec, campaign, base):
         "effort": plan["effort"],
         "replicates": max(a["replicates"] for a in arm_list),
         "proposals": spec["proposals"],
-        "cost_usd": plan["cost_usd"],
+        # A sizing specification is not an operator spending authorization.
+        "authorize": False,
+        "cost_usd": cap,
         **{
-            k: plan[k]
+            k: base.get(k, plan[k])
             for k in ("concurrency", "cell_cost_usd", "max_model_calls", "order")
             if k in plan
         },
         "tasks": [t for t in base["tasks"] if t["name"] in names],
         "arms": arm_list,
+        **(
+            {
+                "cell_cost_usd": min(
+                    base.get("cell_cost_usd", plan["cell_cost_usd"]), cap
+                )
+            }
+            if "cell_cost_usd" in plan
+            else {}
+        ),
+        "feature_study": {
+            "schema": "universal-evolve/feature-study/1",
+            "campaign": campaign,
+            "design_sha256": design_digest(spec),
+        },
     }
+
+
+def design_digest(spec):
+    return hashlib.sha256(dumps(spec).encode()).hexdigest()
+
+
+def preflight(spec, manifest, parent):
+    """Validate every registered cell without running a model or a task evaluator."""
+    from pathlib import Path
+
+    from .benchmark import effective_features
+    from .benchmark import features as declared_features
+    from .config import evaluation_budget, load
+    from .proposers import headless
+    from .provenance import task_artifact
+    from .techniques import resolve
+
+    binding = manifest.get("feature_study") or {}
+    campaign = binding.get("campaign")
+    if (
+        campaign not in spec["campaigns"]
+        or binding.get("design_sha256") != design_digest(spec)
+        or manifest.get("arms") != arms(spec, campaign)
+        or manifest.get("proposals") != spec["proposals"]
+    ):
+        raise EvolveError("feature_preflight_design_mismatch", 3)
+    configuration = spec["campaigns"][campaign]
+    if (
+        manifest.get("agent", "opencode") != "opencode"
+        or manifest.get("billing", "subscription") != "subscription"
+    ):
+        raise EvolveError("feature_preflight_backend_mismatch", 3)
+    if (
+        manifest.get("model") != configuration["model"]
+        or manifest.get("effort") != configuration["effort"]
+    ):
+        raise EvolveError("feature_preflight_model_mismatch", 3)
+    expected = set(
+        spec["tasks"]["adoption"]
+        + spec["tasks"]["multiobjective"]
+        + spec["tasks"]["smoke"]
+    )
+    task_table = {t["name"]: t for t in manifest["tasks"]}
+    if set(task_table) != expected or len(task_table) != len(manifest["tasks"]):
+        raise EvolveError("feature_preflight_tasks_mismatch", 3)
+    sources, records = {}, []
+    for name, task in task_table.items():
+        if not _number(task.get("reference_fitness")):
+            raise EvolveError("feature_preflight_requires_fixed_references: " + name, 3)
+        sources[name] = task_artifact(Path(parent) / task["path"])
+    for arm in manifest["arms"]:
+        for name in arm["tasks"]:
+            overrides = [
+                *arm.get("set", []),
+                *arm.get("set_by_task", {}).get(name, []),
+                'proposer.kind="headless"',
+                'proposer.mode="message"',
+                'proposer.profile="cooperative"',
+                "proposer.model=" + dumps(manifest["model"]),
+                "proposer.effort=" + dumps(manifest["effort"]),
+            ]
+            _, config = load(Path(parent) / task_table[name]["path"], tuple(overrides))
+            if effective_features(config) != declared_features(arm, name):
+                raise EvolveError(
+                    "feature_preflight_switch_mismatch: " + name + "/" + arm["name"], 3
+                )
+            if bool(config.get("objectives")) != (
+                name in spec["tasks"]["multiobjective"]
+            ):
+                raise EvolveError(
+                    "feature_preflight_objective_contract_mismatch: " + name, 3
+                )
+            headless.plan(config["proposer"])
+            for choice in [
+                *config["proposer"].get("models", []),
+                *config["proposer"].get("tiers", []),
+            ]:
+                headless.plan(resolve(config["proposer"], choice))
+            if arm["kind"] == "openevolve" and config["candidate"]["kind"] == "files":
+                raise EvolveError("feature_preflight_unsupported_openevolve_task", 3)
+            if arm["kind"] == "shinkaevolve" and config["candidate"]["kind"] != "file":
+                raise EvolveError("feature_preflight_unsupported_shinka_task", 3)
+            records.append(
+                {
+                    "task": name,
+                    "arm": arm["name"],
+                    "replicates": arm["replicates"],
+                    "evaluations_per_cell_upper_bound": evaluation_budget(
+                        config, spec["proposals"]
+                    ),
+                    "research_required": bool(config["search"].get("research")),
+                }
+            )
+    return {
+        "schema": "universal-evolve/feature-preflight/1",
+        "model_calls": 0,
+        "configuration_valid": True,
+        "planned_cells": len(planned_cells(manifest["arms"])),
+        "task_artifacts": sources,
+        "configurations": records,
+        "authorized": manifest.get("authorize") is True,
+        "live_access_verified": False,
+        "calibration_confirmed": False,
+        "notice": "Static configuration checks do not authorize dispatch or establish calibration/access/resource acceptance",
+    }
+
+
+def deciding_campaign(spec):
+    selected = [
+        name for name, c in spec["campaigns"].items() if c.get("decides") is True
+    ]
+    if len(selected) != 1:
+        raise EvolveError("feature_design_requires_one_deciding_campaign", 3)
+    return selected[0]
+
+
+def validate_decision_input(recorded, spec, manifest, manifest_sha256):
+    """Bind analysis to the pre-registered deciding campaign, never to survivors."""
+    if not all(isinstance(v, dict) for v in (recorded, spec, manifest)):
+        raise EvolveError("malformed_feature_decision_input", 3)
+    if not isinstance(recorded.get("results"), list) or not isinstance(
+        manifest.get("tasks"), list
+    ):
+        raise EvolveError("malformed_feature_decision_input", 3)
+    campaign = deciding_campaign(spec)
+    binding = {
+        "schema": "universal-evolve/feature-study/1",
+        "campaign": campaign,
+        "design_sha256": design_digest(spec),
+    }
+    if (
+        manifest.get("feature_study") != binding
+        or recorded.get("feature_study") != binding
+    ):
+        raise EvolveError(
+            "feature_study_binding_mismatch: generate a fresh registered campaign", 3
+        )
+    if (
+        recorded.get("schema") != "universal-evolve/benchmark-matrix/1"
+        or recorded.get("manifest_sha256") != manifest_sha256
+        or manifest.get("schema") != "universal-evolve/benchmark/1"
+        or manifest.get("phase") != "development"
+        or manifest.get("mode") != "live"
+        or manifest.get("authorize") is not True
+    ):
+        raise EvolveError("feature_matrix_manifest_mismatch", 3)
+    if recorded.get("unknown_usage") is not False:
+        raise EvolveError("feature_matrix_unknown_usage", 3)
+    expected_arms = arms(spec, campaign)
+    if (
+        manifest.get("arms") != expected_arms
+        or manifest.get("proposals") != spec["proposals"]
+    ):
+        raise EvolveError("feature_manifest_design_mismatch", 3)
+    task_names = (
+        spec["tasks"]["adoption"]
+        + spec["tasks"]["smoke"]
+        + spec["tasks"]["multiobjective"]
+    )
+    actual_tasks = [t["name"] for t in manifest["tasks"]]
+    if len(actual_tasks) != len(set(actual_tasks)) or set(actual_tasks) != set(
+        task_names
+    ):
+        raise EvolveError("feature_manifest_task_mismatch", 3)
+    configuration = spec["campaigns"][campaign]
+    if (
+        manifest.get("model") != configuration["model"]
+        or manifest.get("effort") != configuration["effort"]
+    ):
+        raise EvolveError("feature_manifest_model_mismatch", 3)
+    artifact = (recorded.get("headless_runtime") or {}).get("engine_artifact") or {}
+    from .provenance import valid_artifact, valid_task_artifact
+
+    if not valid_artifact(artifact):
+        raise EvolveError("feature_matrix_missing_engine_provenance", 3)
+    if (
+        manifest.get("agent", "opencode") != "opencode"
+        or manifest.get("billing", "subscription") != "subscription"
+    ):
+        raise EvolveError("feature_manifest_backend_mismatch", 3)
+    task_sources = recorded.get("task_artifacts")
+    if (
+        not isinstance(task_sources, dict)
+        or set(task_sources) != set(task_names)
+        or any(not valid_task_artifact(v) for v in task_sources.values())
+    ):
+        raise EvolveError("feature_matrix_missing_task_provenance", 3)
+    arm_table = {a["name"]: a for a in expected_arms}
+    task_table = {t["name"]: t for t in manifest["tasks"]}
+    for row in recorded.get("results", []):
+        if not isinstance(row, dict):
+            raise EvolveError("malformed_feature_cell", 3)
+        if (
+            row.get("model") != configuration["model"]
+            or row.get("effort") != configuration["effort"]
+            or row.get("mode") != "live"
+            or row.get("phase") != "development"
+        ):
+            raise EvolveError("feature_cell_origin_mismatch", 3)
+        arm = arm_table.get(row.get("arm"))
+        if arm is None:
+            raise EvolveError("unplanned_feature_arm", 3)
+        flags = row.get("features")
+        if not isinstance(flags, dict):
+            raise EvolveError("feature_cell_missing_feature_flags", 3)
+        for feature, setting in spec["settings"].items():
+            active = feature in arm.get("techniques", []) and bool(
+                setting.get("set")
+                or setting.get("set_by_task", {}).get(row.get("task"))
+            )
+            if type(flags.get(feature)) is not bool or flags[feature] != active:
+                raise EvolveError("feature_cell_configuration_mismatch: " + feature, 3)
+        if any(
+            value is True
+            for name, value in flags.items()
+            if name not in spec["settings"]
+        ):
+            raise EvolveError("feature_cell_unregistered_configuration", 3)
+        m = row.get("measures") or {}
+        if not isinstance(m, dict):
+            raise EvolveError("malformed_feature_measurements", 3)
+        if row.get("status") == "completed":
+            reference = task_table.get(row.get("task"), {}).get("reference_fitness")
+            if (
+                reference is None
+                or m.get("reference_fitness") != reference
+                or m.get("proposal_budget") != spec["proposals"]
+            ):
+                raise EvolveError("feature_cell_measurement_contract_mismatch", 3)
+            if m.get("logical_proposals") != spec["proposals"] and not (
+                m.get("stopped_at_target") is True
+                and type(m.get("logical_proposals")) is int
+                and 0 <= m["logical_proposals"] < spec["proposals"]
+            ):
+                raise EvolveError("feature_cell_proposal_count_mismatch", 3)
+            if m.get("progress") is not None:
+                seed, best = m.get("seed_fitness"), m.get("best_fitness")
+                if (
+                    not all(_number(v) for v in (seed, best, reference, m["progress"]))
+                    or reference <= seed
+                    or not math.isclose(
+                        m["progress"],
+                        (best - seed) / (reference - seed),
+                        rel_tol=1e-9,
+                        abs_tol=1e-12,
+                    )
+                ):
+                    raise EvolveError("feature_cell_progress_mismatch", 3)
+    return planned_cells(expected_arms)

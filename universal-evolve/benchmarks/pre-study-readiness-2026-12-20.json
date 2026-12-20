@@ -1,0 +1,1809 @@
+{
+  "date": "2026-12-20",
+  "diagnostic_only": true,
+  "feature_study_authorized": false,
+  "heldout_calls": 0,
+  "original_examples_preserved": true,
+  "registered_feature_design_changed": false,
+  "design_file_sha256": "f0d5726dab23f05f3cf168ade80ab1521feda572a57e3f850482ff63bfd37b60",
+  "selected_symbolic_policy": "full-fit-v2",
+  "calibration_confirmation": {
+    "schema": "universal-evolve/calibration-confirmation/1",
+    "selected_symbolic_policy": "full-fit-v2",
+    "adoption_baselines_in_band": true,
+    "checks": {
+      "symbolic-regression-extrapolation": {
+        "policy": "full-fit-v2",
+        "primary_replicates": [
+          0.5309231127332217,
+          0.5814274300268832,
+          0.56338043505256
+        ],
+        "post_startup_fix_recheck": [
+          0.43385724727289954
+        ],
+        "median": 0.56338043505256,
+        "in_band": true
+      },
+      "k-module-6x6": {
+        "replicates": [
+          0.4,
+          0.25,
+          0.33333333333333326
+        ],
+        "median": 0.33333333333333326,
+        "in_band": true
+      },
+      "strip-packing-75": {
+        "replicates": [
+          0.5866573165316052,
+          0.5467654264371907,
+          0.34519905721875227
+        ],
+        "median": 0.5467654264371907,
+        "in_band": true
+      },
+      "function-minimization-10d": {
+        "replicates": [
+          0.731206893151923
+        ],
+        "median": 0.731206893151923,
+        "in_band": true
+      },
+      "prompt-classification-12": {
+        "replicates": [
+          0.23469387755102045
+        ],
+        "median": 0.23469387755102045,
+        "in_band": true
+      }
+    },
+    "heldout_calls": 0,
+    "feature_study_authorized": false,
+    "notice": "Pilot calibration, not statistical adoption or full release acceptance",
+    "task_artifacts": {
+      "symbolic-regression-extrapolation": {
+        "schema": "universal-evolve/development-artifact/1",
+        "files": {
+          "eval/answers/predict.json": "00abe56a48590a85a5b91781e91ab2319625a6003722b62fbcb711ba5ed87133",
+          "eval/data/fit.json": "36720518e4affcb9d942dc8c0b59ed1d32e99c9aa3bc47fec6572dd5beec9924",
+          "eval/data/predict.json": "59a5dcb05afd322a1589ebe2462fc452aa39df0d0d16e44050e7f7dd0e3ba80c",
+          "eval/execute.py": "24bc4518d2e8d79c8c1c23dec36c6124cdb67f2454481c030ec3748fde391154",
+          "eval/fit-policy.json": "2116b87a465dfa424a8d7e3f3fffd76b6b6c1b2b0c86dc1a9e832848e6cb5746",
+          "eval/judge.py": "315d09e27779982bc3ceee86f53398089fad0e7c1bad686267abe7677cdb8a44",
+          "eval/problem.py": "bf2a2486e598ec008364eb754a6a794da0a79d18a96d315a08e2901269d7747b",
+          "eval/requirements.txt": "a328fd1cf5402fff8e0c87457272ce115b5d520c34a563236609c7b586729435",
+          "eval/score.py": "240ac53d347b9cc0289624fe8e475ef01468f346b9e25213d4291ba4a3f872af",
+          "eval/worker.py": "00bc8ffaca0d58757202d0b1033cf50cc9d2e97d168852b2b1e0aed91689a082",
+          "evolve.toml": "13f458d1f802d8ddb8a81d5eef99b4567de04ae78f84d0fdbed4ef32e0c98e1c",
+          "numerical-policy.json": "8480ded271fcf02f95b6f05a45b8242dd50bb75222a23904658780605ea19d7c",
+          "reference.json": "6ad2b62eb5a51c28e7f39060209087d0f48ed54a711a753b9cca8e497d231fc8",
+          "seed/model.py": "bd81c7830a862db4035bd4cd24e5af3bd561a88efe9c3519940253baebf27bd0",
+          "task-version.json": "3b79f075d7392c5d7a18c0293bdff3616b976dc3d9a41e75c507ec9f75c88b6b",
+          "task.md": "000c77b7b78d9267ef63ce4d1e67990bb05f67e52e0810ef426d3fe7b093e5c9"
+        },
+        "sha256": "a18fa45f24a86cbe211e0caa71c06f1e2091975a013d2e7d1e083e07d50261b8"
+      },
+      "k-module-6x6": {
+        "schema": "universal-evolve/development-artifact/1",
+        "files": {
+          "draw-target.py": "03fad0029c21bbbe5b505e50a1207b30ae0aad3a7ab57883ea6f0ecd2245ae7f",
+          "eval/execute.py": "24bc4518d2e8d79c8c1c23dec36c6124cdb67f2454481c030ec3748fde391154",
+          "eval/judge.py": "7d5e6604af6ccb2f55538a0341c6ebe37186789107672d1c12203e0d8ee6ca5e",
+          "eval/problem.py": "52b1799cf3e648e0f66b0c6eb0b7e438c1ccc5569d65e95d4446210a74dcc042",
+          "eval/score.py": "240ac53d347b9cc0289624fe8e475ef01468f346b9e25213d4291ba4a3f872af",
+          "eval/secret/target.json": "8131d47fe1b198d8419244fb3699c9efc9af3bf4f04b4171f36ef2572b21c720",
+          "eval/worker.py": "00bc8ffaca0d58757202d0b1033cf50cc9d2e97d168852b2b1e0aed91689a082",
+          "evolve.toml": "9ff1adc6534284310ca96bcd436d392245e691ccb7d4cdfccd836d7ae7980489",
+          "seed/pipeline.py": "a6d877aa6be59e5b0ae6f0ea4a54526c96db12cae2cc81a8594e39a82ca582cc",
+          "task.md": "89a56ee1ad3e2b172d1c3541f2d23764a01b44641dbe15886ffa0814dd0a84b3"
+        },
+        "sha256": "99675c4a580a7da3736a8f4dcbd3a67f3ab4b5bbfc5ad779b1de1d87948f51a6"
+      },
+      "strip-packing-75": {
+        "schema": "universal-evolve/development-artifact/1",
+        "files": {
+          "eval/execute.py": "24bc4518d2e8d79c8c1c23dec36c6124cdb67f2454481c030ec3748fde391154",
+          "eval/judge.py": "cfeac2759514b2e57e070f8d71a5d44fb47ee64e355c6a9fe0e9df712ae1e7f1",
+          "eval/problem.py": "0e66f5d36dfcba374bd77313a6f4cfde37b512a89485efc79fd8b38e66284928",
+          "eval/score.py": "240ac53d347b9cc0289624fe8e475ef01468f346b9e25213d4291ba4a3f872af",
+          "eval/worker.py": "00bc8ffaca0d58757202d0b1033cf50cc9d2e97d168852b2b1e0aed91689a082",
+          "evolve.toml": "fd714a110b504d2e9148b40c7ad64c568bb74d64338ea4382e6a13caf10a6431",
+          "numerical-policy.json": "3b9503796fc13010b2226e411b32b3aa15276b25b71f065d829cb4a130b99bc1",
+          "reference.json": "f3bbb5c0daa5f4ef843cf70b0507dc24950ac05ad78e09b2c449ff80a01005b1",
+          "seed/pack.py": "61f6c312b6f46a3ac71879a2b960852de63f593479d492b98fe0d0b82fb1f612",
+          "task.md": "cfdc1065464c884dcdb961bc91557e9ff3bcc5cba55924ce61ec957fb91a219c"
+        },
+        "sha256": "18f55477bc32975fbfceae90e4e7ceb91d441fc91e31844737eb81aaa6f9017e"
+      },
+      "function-minimization-10d": {
+        "schema": "universal-evolve/development-artifact/1",
+        "files": {
+          "eval/execute.py": "24bc4518d2e8d79c8c1c23dec36c6124cdb67f2454481c030ec3748fde391154",
+          "eval/judge.py": "d71883abd07510736743d578aecd2828030a0f5b477c47a0d133b68dae072e1c",
+          "eval/problem.py": "1b65f58a5eb8fda11a0d20cba42dfd89258bcdef228fdf7b3bddf2da12c1affb",
+          "eval/score.py": "240ac53d347b9cc0289624fe8e475ef01468f346b9e25213d4291ba4a3f872af",
+          "eval/worker.py": "00bc8ffaca0d58757202d0b1033cf50cc9d2e97d168852b2b1e0aed91689a082",
+          "evolve.toml": "16283875a9c634e9e13100ef5bcadb566652dd3a6671c0c37fe12caac6de0ab3",
+          "numerical-policy.json": "274ad6e75f9762a6b9627178ae834522919ad5b308f8873a11aa9b86451e7733",
+          "seed/search.py": "b30b12758433176434d0f9dee2294cf40bbf309ea727385f62e1845b63fcd706",
+          "task.md": "3d170435354045d24fdd977c9000c64baa304bb23b748800dc91433746091fc8"
+        },
+        "sha256": "4264657e0abf26d06275606ea5d4e35b249274f40858711c43f143e3d54e7847"
+      },
+      "prompt-classification-12": {
+        "schema": "universal-evolve/development-artifact/1",
+        "files": {
+          "data.json": "ac603dae6d5c76f06e11150d65e92d99f62e14425e88a61f1cddaf72583f19a9",
+          "evolve.toml": "c7385e790c4970f11d5072464b0159496282fdde40ed4e822ca6007a11155f2c",
+          "model.json": "f2cef56171bfa8824afb272ee65d90969b8634f40b73110ec0b35ff3b85de243",
+          "seed/prompt.md": "edbf208b319abd8fb09d6e39a25ea86281762876c33a090550f431d43068c823",
+          "task.md": "c6883aef5b6f1c8c8dd8d7d6795145e9b37c52799a49c21fdeef2e9ab79907e8"
+        },
+        "sha256": "af5ef44ba2cad3e09c3c12ff46075e26e9fe5c0c78e6b4a3afd3616d1b5c9b2a"
+      }
+    }
+  },
+  "accounting": {
+    "threshold_usd": 20,
+    "previous_followup_known_cost": 8.6716005,
+    "observed_cost": 12.66853657500001,
+    "original_raw_unknown_flag_preserved": true,
+    "known_start_refusal_acknowledged_by_user": true,
+    "new_unknown_usage": false,
+    "previous_diagnostics_usd": 5.104343725,
+    "previous_unknown_attempts_preserved": 7,
+    "heldout_calls": 0,
+    "feature_study_calls": 0,
+    "jobs": [
+      {
+        "kind": "campaign",
+        "name": "postfix-auxiliary",
+        "observed_cost": 0.081991,
+        "all_cells_completed": true,
+        "unknown_usage": false,
+        "statuses": [
+          "completed"
+        ]
+      },
+      {
+        "kind": "campaign",
+        "name": "postfix-routing",
+        "observed_cost": 0.027740725,
+        "all_cells_completed": true,
+        "unknown_usage": false,
+        "statuses": [
+          "completed",
+          "completed",
+          "completed",
+          "completed"
+        ]
+      },
+      {
+        "kind": "campaign",
+        "name": "postfix-map-mo",
+        "observed_cost": 0.043623499999999996,
+        "all_cells_completed": true,
+        "unknown_usage": false,
+        "statuses": [
+          "completed",
+          "completed"
+        ]
+      },
+      {
+        "kind": "campaign",
+        "name": "postfix-other-baselines",
+        "observed_cost": 1.166842425,
+        "all_cells_completed": true,
+        "unknown_usage": false,
+        "statuses": [
+          "completed",
+          "completed"
+        ]
+      },
+      {
+        "kind": "campaign",
+        "name": "postfix-v2-strip",
+        "observed_cost": 1.8712900000000001,
+        "all_cells_completed": true,
+        "unknown_usage": false,
+        "statuses": [
+          "completed",
+          "completed"
+        ]
+      },
+      {
+        "kind": "resource-soak",
+        "calls": 2,
+        "status": "passed",
+        "observed_cost": 0.047555425
+      },
+      {
+        "kind": "resource-soak",
+        "calls": 4,
+        "status": "passed",
+        "observed_cost": 0.09511059999999999
+      },
+      {
+        "kind": "resource-soak",
+        "calls": 8,
+        "status": "passed",
+        "observed_cost": 0.19024145
+      },
+      {
+        "kind": "resource-soak",
+        "calls": 12,
+        "status": "passed",
+        "observed_cost": 0.37145145
+      },
+      {
+        "kind": "campaign",
+        "name": "positive-paths",
+        "observed_cost": 0.1010895,
+        "all_cells_completed": true,
+        "unknown_usage": false
+      }
+    ],
+    "in_flight": null,
+    "status": "completed"
+  },
+  "previous_initial_diagnostics_usd": 5.104343725,
+  "startup_refusal_evidence": {
+    "raw_unknown_usage_preserved": true,
+    "recorded_engine_sha256": "529378419d67ea86a4cae2e8490cfd356f99d16c6c7fcfd92a85b0b463c4d075",
+    "current_engine_sha256": "529378419d67ea86a4cae2e8490cfd356f99d16c6c7fcfd92a85b0b463c4d075",
+    "start_error": "Error: diverse_seeds_require_explicit_headless_and_cost_limit",
+    "run_directory_exists": false,
+    "known_observed_followup_cost": 8.6716005,
+    "classification": "known pre-dispatch rejection; engine guard is before run publication, evaluator launches and model calls"
+  },
+  "numerical_audit": {
+    "model_calls": 0,
+    "synthetic_only": true,
+    "design_sha256": "5f0938c720400182e0d32842a7dcb7fa9ce13324c0ff0aed72bbbcc6dae1853f",
+    "tasks": [
+      {
+        "task": "strip-packing-75",
+        "cells": 26,
+        "rank": 14,
+        "residual_df": 12,
+        "condition_number": 11.441268232273432,
+        "max_oracle_error": 2.733924198139448e-15,
+        "not_estimable_terms": []
+      },
+      {
+        "task": "function-minimization-10d",
+        "cells": 28,
+        "rank": 14,
+        "residual_df": 14,
+        "condition_number": 11.499260920220689,
+        "max_oracle_error": 8.187894806610529e-16,
+        "not_estimable_terms": []
+      },
+      {
+        "task": "symbolic-regression-extrapolation",
+        "cells": 26,
+        "rank": 14,
+        "residual_df": 12,
+        "condition_number": 11.441268232273432,
+        "max_oracle_error": 2.733924198139448e-15,
+        "not_estimable_terms": []
+      },
+      {
+        "task": "prompt-classification-12",
+        "cells": 26,
+        "rank": 14,
+        "residual_df": 12,
+        "condition_number": 11.441268232273435,
+        "max_oracle_error": 3.0253577421035516e-15,
+        "not_estimable_terms": []
+      },
+      {
+        "task": "k-module-6x6",
+        "cells": 26,
+        "rank": 14,
+        "residual_df": 12,
+        "condition_number": 11.441268232273432,
+        "max_oracle_error": 2.733924198139448e-15,
+        "not_estimable_terms": []
+      },
+      {
+        "task": "budgeted-minimization-10d",
+        "cells": 12,
+        "rank": 5,
+        "residual_df": 7,
+        "condition_number": 4.668828436677957,
+        "max_oracle_error": 3.4207359167481854e-13,
+        "not_estimable_terms": []
+      },
+      {
+        "task": "parsimonious-regression-extrapolation",
+        "cells": 12,
+        "rank": 5,
+        "residual_df": 7,
+        "condition_number": 4.668828436677957,
+        "max_oracle_error": 3.4207359167481854e-13,
+        "not_estimable_terms": []
+      }
+    ]
+  },
+  "static_preflight_cells": {
+    "sol": 192,
+    "luna": 95
+  },
+  "study_manifests_authorized": false,
+  "full_suite": {
+    "passed": 915,
+    "skipped": 6
+  },
+  "cells": [
+    {
+      "campaign": "symbolic-policy",
+      "task": "full-fit-v2",
+      "arm": "native-core",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.5309231127332217,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 581.876,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 0.89741
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "e66854f09f670db34dd2e5f06e437c0e36409d73ff0fc4e232260c04badfd8b5",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 4,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "symbolic-policy",
+      "task": "full-fit-v2",
+      "arm": "native-core",
+      "replicate": 1,
+      "status": "completed",
+      "progress": 0.5814274300268832,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 712.66,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 1.010125
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "e66854f09f670db34dd2e5f06e437c0e36409d73ff0fc4e232260c04badfd8b5",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 2,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "symbolic-policy",
+      "task": "full-fit-v2",
+      "arm": "native-core",
+      "replicate": 2,
+      "status": "completed",
+      "progress": 0.56338043505256,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 795.93,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 1.052915
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "e66854f09f670db34dd2e5f06e437c0e36409d73ff0fc4e232260c04badfd8b5",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 4,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "symbolic-policy",
+      "task": "gap-v3",
+      "arm": "native-core",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.6523847214065807,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 950.239,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 1.1769125
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "d5a0044e7d972f74dca0902eefcada1d9a7a11a81d0d8954528db3c631f6774e",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 4,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "symbolic-policy",
+      "task": "gap-v3",
+      "arm": "native-core",
+      "replicate": 1,
+      "status": "completed",
+      "progress": 0.7692398156323874,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 935.034,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 1.1824375
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "d5a0044e7d972f74dca0902eefcada1d9a7a11a81d0d8954528db3c631f6774e",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 6,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "symbolic-policy",
+      "task": "gap-v3",
+      "arm": "native-core",
+      "replicate": 2,
+      "status": "completed",
+      "progress": 0.3993672921077439,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 827.131,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 1.0293925
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "d5a0044e7d972f74dca0902eefcada1d9a7a11a81d0d8954528db3c631f6774e",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 2,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "boundary-thread-recheck",
+      "task": "k-module-6x6",
+      "arm": "native-core",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.4,
+      "valid_rate": 0.8,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 98.581,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 0.0900075
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "0567b1db18602d429672eaad4670adcca5e13fba44d8307501a874383b792b89",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 9,
+        "by_stage": {
+          "main": 9
+        },
+        "cancelled": 0,
+        "duplicate": 2,
+        "evaluator_launches": 9,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 3,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 9
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "boundary-thread-recheck",
+      "task": "k-module-6x6",
+      "arm": "native-core",
+      "replicate": 1,
+      "status": "completed",
+      "progress": 0.25,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 82.555,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 0.0858125
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "b3bd4b224a3c68daf3dc5c561ea4cdb7f745401adae3b03798246e09e8b57ec8",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 1,
+        "improved_best": 2,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "boundary-thread-recheck",
+      "task": "k-module-6x6",
+      "arm": "native-core",
+      "replicate": 2,
+      "status": "completed",
+      "progress": 0.33333333333333326,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 72.174,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 0.0838475
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "b2d5df91ec080011ffa793d0d36b3cdc4af5582e0682629230853d1a8576be78",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 1,
+        "improved_best": 2,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "boundary-thread-recheck",
+      "task": "strip-packing-75",
+      "arm": "native-core",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.5866573165316052,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 1143.308,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 0.8856165
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "ce04b0e4127bbea3dd4a890a431eaac17a245b152c91079e5e6360b9541790dd",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 3,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "boundary-thread-recheck",
+      "task": "strip-packing-75",
+      "arm": "native-core",
+      "replicate": 1,
+      "status": "completed",
+      "progress": 0.5467654264371907,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 1572.051,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 1.1298204
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "ce04b0e4127bbea3dd4a890a431eaac17a245b152c91079e5e6360b9541790dd",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 7,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "boundary-thread-recheck",
+      "task": "strip-packing-75",
+      "arm": "native-core",
+      "replicate": 2,
+      "status": "not_run",
+      "progress": null,
+      "valid_rate": null,
+      "budget_complete": null,
+      "history_complete": null,
+      "wall_seconds": null,
+      "reason": "total_cost_threshold_or_unknown_usage",
+      "usage": null,
+      "scoring_identity": null
+    },
+    {
+      "campaign": "technical-auxiliary",
+      "task": "technical-toy",
+      "arm": "auxiliary-paths",
+      "replicate": 0,
+      "status": "failed",
+      "progress": null,
+      "valid_rate": null,
+      "budget_complete": null,
+      "history_complete": null,
+      "wall_seconds": 0.283,
+      "reason": "Command '['/tmp/opencode/ue-headless-tests/bin/python', '-m', 'universal_evolve.cli', 'start', '/home/paul/scratch/asta-plugins/.asta/evolve/prestudy-20261220/technical-toy', '--run', '/home/paul/scratch/asta-plugins/.asta/evolve/prestudy-20261220/technical-auxiliary-matrix/technical-toy-auxiliary-paths-0/run', '--work-root', '/tmp/opencode/ue-prestudy-technical-auxiliary', '--rng-seed', '0', '--set', 'budget.proposals=8', '--set', 'budget.cost_usd=1.5', '--set', 'budget.cost_bases=[\"native-reported\",\"api-list-price-estimate\"]', '--set', 'search.init.diverse_seeds=true', '--set', 'search.repair.immediate=1', '--set', 'search.notes.interval=4', '--set', 'search.explore={after=3,rate=0.3}', '--set', 'search.research={after=3,max_steps=1}', '--set', 'search.dedup=\"behavior\"', '--set', 'evaluation.environment={PATH=\"/tmp/opencode/ue-headless-tests/bin:/tmp/opencode/ue-headless-tests/bin:/home/paul/scratch/asta-plugins/ci-tools/opencode/node_modules/.bin:/home/paul/.local/bin:/home/paul/scratch/asta-plugins/.opencode/opt/uv/bin:/home/paul/.local/bin:/home/paul/.local/bin:/home/paul/.opam/default/bin:/home/paul/bin:/home/paul/code/bin:/home/paul/.local/bin:/home/paul/bin/go/bin:/home/paul/.cargo/bin:/home/paul/.elan/bin:/home/paul/.wasmtime/bin:/home/paul/.npm-packages/bin:/home/paul/.cabal/bin:/home/paul/.smackage/bin:/snap/bin:/home/paul/.opam/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Program Files/OpenSSH/:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/Eclipse Adoptium/jdk-17.0.6.10-hotspot/bin:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/Windows/system32:/mnt/c/Windows:/mnt/c/Windows/System32/Wbem:/mnt/c/Windows/System32/WindowsPowerShell/v1.0/:/mnt/c/Windows/System32/OpenSSH/:/mnt/c/Windows/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/Docker/Docker/resources/bin:/mnt/c/Program Files/dotnet/:/mnt/c/Program Files/Git/cmd:/mnt/c/Program Files (x86)/GnuPG/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/:/mnt/c/WINDOWS/System32/OpenSSH/:/mnt/c/Program Files/usbipd-win/:/mnt/c/Program Files/nodejs/:/mnt/c/Program Files/WSL/:/mnt/c/Users/Computer/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/Computer/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/Computer/.dotnet/tools:/mnt/c/Users/Computer/AppData/Local/Programs/Azure Data Studio/bin:/mnt/c/Users/Computer/AppData/Local/Programs/Ollama:/mnt/c/Users/Computer/AppData/Roaming/npm:/mnt/c/Users/Computer/.lmstudio/bin:/mnt/c/Users/Computer/AppData/Local/lemonade_server/bin/:/usr/X11R6/bin:/home/paul/.cache/opencode/bin/ripgrep/16.0.0-a60f4ad2206cb023\",HOME=\"/home/paul\",LANG=\"C.UTF-8\"}', '--set', 'evaluation.pass_env=[\"UNIVERSAL_EVOLVE_CALL_SLOTS\"]', '--set', 'budget.evaluations=48']' returned non-zero exit status 7.",
+      "usage": null,
+      "scoring_identity": "c914bf5fedb0f18dd1871323fa1245953c901c1f003789b30e3e8462086c63aa"
+    },
+    {
+      "campaign": "technical-auxiliary",
+      "task": "technical-toy",
+      "arm": "promotion-path",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.0,
+      "valid_rate": 0.75,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 40.964,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 8
+        },
+        "cost_by_basis": {
+          "native-reported": 0.0457035
+        },
+        "records": 8,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "c914bf5fedb0f18dd1871323fa1245953c901c1f003789b30e3e8462086c63aa",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 7,
+        "by_stage": {
+          "main": 7,
+          "quick": 7
+        },
+        "cancelled": 0,
+        "duplicate": 2,
+        "evaluator_launches": 14,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 6,
+        "improved_best": 1,
+        "injected": 0,
+        "issued": 8,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 8,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 8,
+        "unsafe_response": 0,
+        "valid": 7
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "postfix-auxiliary",
+      "task": "technical-toy",
+      "arm": "auxiliary-paths",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.0,
+      "valid_rate": 0.875,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 143.071,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "not_applicable": 1,
+          "reported": 13
+        },
+        "cost_by_basis": {
+          "native-reported": 0.081991
+        },
+        "records": 14,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "c914bf5fedb0f18dd1871323fa1245953c901c1f003789b30e3e8462086c63aa",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 1,
+        "by_stage": {
+          "main": 10,
+          "quick": 10
+        },
+        "cancelled": 0,
+        "duplicate": 1,
+        "evaluator_launches": 20,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 9,
+        "improved_best": 1,
+        "injected": 0,
+        "issued": 8,
+        "lease_expired": 0,
+        "literature_calls": 1,
+        "notes": 1,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 13,
+        "rejected": 9,
+        "research_notes": 0,
+        "research_steps": 1,
+        "retries": 0,
+        "seeds": 4,
+        "submissions": 8,
+        "unsafe_response": 0,
+        "valid": 10
+      },
+      "research_failures": [
+        "literature_no_results"
+      ],
+      "research_notes": 0
+    },
+    {
+      "campaign": "postfix-routing",
+      "task": "technical-toy",
+      "arm": "cfg-tiers",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.0,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 12.075,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 3
+        },
+        "cost_by_basis": {
+          "native-reported": 0.000928625
+        },
+        "records": 3,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "c914bf5fedb0f18dd1871323fa1245953c901c1f003789b30e3e8462086c63aa",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 4,
+        "by_stage": {
+          "main": 4,
+          "quick": 4
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 8,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 3,
+        "improved_best": 1,
+        "injected": 0,
+        "issued": 3,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 3,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 3,
+        "unsafe_response": 0,
+        "valid": 4
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "postfix-routing",
+      "task": "technical-toy",
+      "arm": "cfg-ensemble",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.0,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 13.703,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 3
+        },
+        "cost_by_basis": {
+          "native-reported": 0.0012444
+        },
+        "records": 3,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "c914bf5fedb0f18dd1871323fa1245953c901c1f003789b30e3e8462086c63aa",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 4,
+        "by_stage": {
+          "main": 4,
+          "quick": 4
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 8,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 3,
+        "improved_best": 1,
+        "injected": 0,
+        "issued": 3,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 3,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 3,
+        "unsafe_response": 0,
+        "valid": 4
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "postfix-routing",
+      "task": "technical-toy",
+      "arm": "cfg-ucb",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.0,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 32.618,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 3
+        },
+        "cost_by_basis": {
+          "native-reported": 0.015495100000000001
+        },
+        "records": 3,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "c914bf5fedb0f18dd1871323fa1245953c901c1f003789b30e3e8462086c63aa",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 4,
+        "by_stage": {
+          "main": 4,
+          "quick": 4
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 8,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 3,
+        "improved_best": 1,
+        "injected": 0,
+        "issued": 3,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 3,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 3,
+        "unsafe_response": 0,
+        "valid": 4
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "postfix-routing",
+      "task": "technical-toy",
+      "arm": "cfg-island-models",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.0,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 16.946,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 3
+        },
+        "cost_by_basis": {
+          "native-reported": 0.010072600000000001
+        },
+        "records": 3,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "c914bf5fedb0f18dd1871323fa1245953c901c1f003789b30e3e8462086c63aa",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 4,
+        "by_stage": {
+          "main": 4,
+          "quick": 4
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 8,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 3,
+        "improved_best": 1,
+        "injected": 0,
+        "issued": 3,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 3,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 3,
+        "unsafe_response": 0,
+        "valid": 4
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "postfix-map-mo",
+      "task": "map-fixture",
+      "arm": "map-path",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.0,
+      "valid_rate": 0.6666666666666666,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 20.337,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 3
+        },
+        "cost_by_basis": {
+          "native-reported": 0.0195055
+        },
+        "records": 3,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "e2f8868c7a9e9699304176eac5fafc76bf476ee83fbcca1c0a8aa080c261cd88",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 2,
+        "by_stage": {
+          "main": 3,
+          "quick": 3
+        },
+        "cancelled": 0,
+        "duplicate": 1,
+        "evaluator_launches": 6,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 2,
+        "improved_best": 1,
+        "injected": 0,
+        "issued": 3,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 3,
+        "rejected": 1,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 3,
+        "unsafe_response": 0,
+        "valid": 3
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "postfix-map-mo",
+      "task": "mo-fixture",
+      "arm": "pareto-path",
+      "replicate": 0,
+      "status": "completed",
+      "progress": null,
+      "valid_rate": 0.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 34.294,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 3
+        },
+        "cost_by_basis": {
+          "native-reported": 0.024118
+        },
+        "records": 3,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "80af16f0b21cfd8076163e95c2a15e7f58d43245eabedf657c8f2fe7f3252645",
+      "funnel": {
+        "abandoned": 0,
+        "by_stage": {
+          "quick": 3
+        },
+        "cancelled": 0,
+        "duplicate": 1,
+        "evaluator_launches": 3,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 0,
+        "injected": 0,
+        "issued": 3,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 3,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "screened_out": 3,
+        "seeds": 1,
+        "submissions": 3,
+        "unsafe_response": 0,
+        "valid": 0
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "postfix-other-baselines",
+      "task": "function-minimization-10d",
+      "arm": "native-core",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.731206893151923,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 664.427,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 0.683605
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "8c6c1d7ad341820f0868d61b4a6cf38a3dd4cf20ca327b78656e1cd10a191e25",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 33
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 33,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 5,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "postfix-other-baselines",
+      "task": "prompt-classification-12",
+      "arm": "native-core",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.23469387755102045,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 1463.946,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 76
+        },
+        "cost_by_basis": {
+          "native-reported": 0.483237425
+        },
+        "records": 76,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "6c6eeb61828dbfdfebd1d000fa1ca442bd5403b894ab901987142200a8ba41bd",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 33,
+          "quick": 33
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 66,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 2,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "postfix-v2-strip",
+      "task": "full-fit-v2",
+      "arm": "native-core",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.43385724727289954,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 685.434,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 0.99588
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "e66854f09f670db34dd2e5f06e437c0e36409d73ff0fc4e232260c04badfd8b5",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 4,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "postfix-v2-strip",
+      "task": "strip-packing-75",
+      "arm": "native-core",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.34519905721875227,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 1143.418,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 10
+        },
+        "cost_by_basis": {
+          "native-reported": 0.87541
+        },
+        "records": 10,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "ce04b0e4127bbea3dd4a890a431eaac17a245b152c91079e5e6360b9541790dd",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 11,
+        "by_stage": {
+          "main": 11
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 11,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 0,
+        "improved_best": 7,
+        "injected": 0,
+        "issued": 10,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 10,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 10,
+        "unsafe_response": 0,
+        "valid": 11
+      },
+      "research_failures": [],
+      "research_notes": 0
+    },
+    {
+      "campaign": "positive-paths",
+      "task": "research-fixture",
+      "arm": "research-note-path",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.0,
+      "valid_rate": 1.0,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 104.728,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "not_applicable": 1,
+          "reported": 8
+        },
+        "cost_by_basis": {
+          "native-reported": 0.0589735
+        },
+        "records": 9,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "c914bf5fedb0f18dd1871323fa1245953c901c1f003789b30e3e8462086c63aa",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 7,
+        "by_stage": {
+          "main": 7,
+          "quick": 7
+        },
+        "cancelled": 0,
+        "duplicate": 0,
+        "evaluator_launches": 14,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 6,
+        "improved_best": 1,
+        "injected": 0,
+        "issued": 6,
+        "lease_expired": 0,
+        "literature_calls": 1,
+        "notes": 1,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 8,
+        "research_notes": 1,
+        "research_steps": 1,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 6,
+        "unsafe_response": 0,
+        "valid": 7
+      },
+      "research_failures": [],
+      "research_notes": 1
+    },
+    {
+      "campaign": "positive-paths",
+      "task": "mo-fixture",
+      "arm": "pareto-path",
+      "replicate": 0,
+      "status": "completed",
+      "progress": 0.038461538461538464,
+      "valid_rate": 0.6666666666666666,
+      "budget_complete": true,
+      "history_complete": true,
+      "wall_seconds": 39.63,
+      "reason": null,
+      "usage": {
+        "by_status": {
+          "reported": 6
+        },
+        "cost_by_basis": {
+          "native-reported": 0.042116
+        },
+        "records": 6,
+        "unknown_cost_records": 0
+      },
+      "scoring_identity": "7b021d2b1c5a85d937049f358b8dff5bc5bc0a8d6e7381e7831ab1b0b733e068",
+      "funnel": {
+        "abandoned": 0,
+        "admitted": 5,
+        "by_stage": {
+          "main": 5,
+          "quick": 5
+        },
+        "cancelled": 0,
+        "duplicate": 2,
+        "evaluator_launches": 10,
+        "final_by_kind": {},
+        "final_launches": 0,
+        "functional_duplicates": 4,
+        "improved_best": 3,
+        "injected": 0,
+        "issued": 6,
+        "lease_expired": 0,
+        "literature_calls": 0,
+        "notes": 0,
+        "out_of_region": 0,
+        "parse_failed": 0,
+        "proposer_attempts": 6,
+        "research_notes": 0,
+        "research_steps": 0,
+        "retries": 0,
+        "seeds": 1,
+        "submissions": 6,
+        "unsafe_response": 0,
+        "valid": 5
+      },
+      "research_failures": [],
+      "research_notes": 0
+    }
+  ],
+  "recorded_model_invocations": 297,
+  "resource_probe": {
+    "scope": "short model-call probe, not full joint cell/evaluator acceptance",
+    "stages": [
+      {
+        "sol_calls": 1,
+        "luna_calls": 1,
+        "calls": 2,
+        "peak_rss_bytes": 1068163072,
+        "available_bytes": 12485971968,
+        "seconds": 3.457261178002227,
+        "status": "passed"
+      },
+      {
+        "sol_calls": 2,
+        "luna_calls": 2,
+        "calls": 4,
+        "peak_rss_bytes": 2092679168,
+        "available_bytes": 12123439104,
+        "seconds": 3.716762968993862,
+        "status": "passed"
+      },
+      {
+        "sol_calls": 4,
+        "luna_calls": 4,
+        "calls": 8,
+        "peak_rss_bytes": 3965960192,
+        "available_bytes": 11881734144,
+        "seconds": 4.700940360999084,
+        "status": "passed"
+      },
+      {
+        "sol_calls": 8,
+        "luna_calls": 4,
+        "calls": 12,
+        "peak_rss_bytes": 6111821824,
+        "available_bytes": 11740770304,
+        "seconds": 6.644858942003339,
+        "status": "passed"
+      }
+    ],
+    "high_8_4_cell_concurrency_validated": false,
+    "heldout_calls": 0,
+    "feature_study_calls": 0,
+    "notice": "Call/RSS observations are not provider ceilings or whole-study makespan guarantees"
+  },
+  "model_invocation_basis": "Recorded Headless attempts plus evaluator/health/probe calls; internal provider HTTP retries are not inferred"
+}

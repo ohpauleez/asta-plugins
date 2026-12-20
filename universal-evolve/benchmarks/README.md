@@ -4,24 +4,77 @@ Development results are exploratory. A logical proposal is one native packet,
 OpenEvolve iteration or Shinka generation; retries, patch resampling and auxiliary
 calls are separate physical effort. Wall time is context, not a quality measure.
 
+## Current status (2026-12-20)
+
+The Headless-main regression completed 52 selected comparison cells (Luna and repaired Sol), with complete budgets,
+histories and common scoring identities within each model/task. It is not the registered feature-default study or
+locked final matrix; neither has run. See [live results](../docs/live-headless-regression.md) and the
+[current checklist/forecast](../docs/project-status.md).
+
+`strip-packing-75` is the fifth adoption task; circle packing is smoke/comparison only. The original unamended
+symbolic task missed calibration (π 0.0736), but the selected **full-fit-v2** contract now confirms it at
+0.5309/0.5814/0.5634, with a post-startup-fix check at 0.4339. Full observations, fixed fitting and one-thread
+numerical policies are recorded task amendments; the extra gap-v3 difficulty change is not needed. Original
+examples and the feature design/rules remain preserved; no final data was used.
+
+The [cleanup diagnosis](../docs/calibration-diagnosis.md) now separates fitting noise from native extrapolation and
+short-budget/context effects. Fresh unchanged symbolic cells reach π 0.0000/0.3723; an explicitly diagnostic public-fit
+variant reaches 0.9010/0.7831 (one above band), without replacing the registered task. The other four native baseline
+rechecks completed in band; all eight diagnostic cells have full budgets/histories and no unknown usage, at aggregate
+reported cost $5.104344 including judge/classifier health checks. See the [diagnostic snapshot](calibration-diagnosis-2026-12-20.json), not the old
+regression matrix alone, for current evidence and status.
+The subsequent [completed readiness follow-up](../docs/pre-study-readiness.md) and
+[readiness snapshot](pre-study-readiness-2026-12-20.json) supersede those unamended calibration statuses. All five
+selected adoption baselines are in band, positive Asta research-note and Pareto/front paths pass, and 12-call
+resource probes pass. Reported follow-up cost is $12.668537 under a separate $20 threshold, with no new unresolved
+model usage; an acknowledged original startup flag remains preserved with evidence of pre-dispatch rejection.
+
+Earlier unamended no-spend planning predicted $111.19 before feature-specific work. Its study-run allowances were 18–24 h
+at 4/2 Sol/Luna cells, or 9–12 h at jointly validated 8/4 concurrency; conservative 2/2 operation can need 35–45 h.
+Calibration is now confirmed for the amended suite on this runtime. Refresh cost/time estimates and joint
+cell/evaluator operating limits before dispatch; the earlier numbers are not validated amended-suite forecasts.
+These are estimates, not authorization,
+and replace the older under-six-hour/about-$100 assumptions. See
+[planning-2026-12-20.json](planning-2026-12-20.json) for the snapshot. No feature/default/rule setting was changed.
+
 ## Prepare tasks
 
 ```sh
 cd universal-evolve
 .venv/bin/python scripts/prepare-phase3.py /tmp/opencode/phase3-tasks-v6 \
-  --headless /home/paul/scratch/asta-plugins/references/headless-cli/dist/cli.js \
+  --headless /absolute/path/to/pinned-headless/dist/cli.js \
   --download-banking77 --authorize-model-calls
 ```
 
 Preparation makes no model calls. It copies the revision-7 development tasks
-(`circle-packing-rect-32`, `function-minimization-10d`,
+(`circle-packing-rect-32`, `strip-packing-75`, `function-minimization-10d`,
 `symbolic-regression-extrapolation`, `k-module-6x6`) and `kernel-speed` (final
 matrix only), derives the two multi-objective tasks, and builds the twelve-intent
 Banking77 prompt task and the `judge-check` acceptance task with three traps.
+The preparer now defaults to the explicitly amended `full-fit-v2` symbolic task: complete fitting observations in
+the immutable task description, fixed per-law restart schedules and one-thread numerical libraries. Historical
+examples remain unchanged; `--symbolic-policy legacy` explicitly prepares the old task. Prepared strip/function
+tasks also pin numerical threading, and derived tasks use the prepared source. `--development-only` avoids copying
+final data for these development tasks. Full-fit-v2 is confirmed by fresh pilots; use the frozen amended
+task/reference identities, not earlier unamended scores, and do not default to collecting the unauthorized study.
+See [readiness follow-up](../docs/pre-study-readiness.md).
 `--banking77-source DIR` reads local CSVs instead of downloading them. Its output
 lists the tasks and a reference table ready for the manifest. `--authorize-model-calls` writes
 explicit authorization into evaluator settings; it is not permission to exceed a
 campaign cap.
+
+`benchmark design` emits study manifests with `authorize = false`, preserving explicit base operating limits.
+`benchmark preflight MANIFEST --spec design.json` checks every registered configuration without model/evaluator
+calls; it does not establish live access, calibration or spending approval. `benchmark decide` now requires the
+matching registered design/manifest binding and complete provenance; missing whole arms, duplicate/unplanned
+cells, mock/wrong-model/final data and missing quality evidence cannot silently support adoption. Old exploratory
+matrices cannot be retrofitted into this registered decision study by editing their labels.
+
+The preparer now defaults to the validated **`github-copilot/gemini-4-neon`** judge and the settled Luna classifier.
+Use `--judge-model`, `--judge-agent`, `--judge-effort`, `--judge-timeout` and the corresponding `--classifier-*`
+options to override shared defaults. Explicit arguments win; environment variables never silently select models,
+and there is no model fallback. Preparation validates choices before creating output and still makes no calls.
+Re-prepare fresh tasks after changing model/runtime fingerprints; never rewrite recorded runs.
 
 Evaluator model settings (`judge-check/eval/rubric.json`,
 `prompt-classification/model.json`) pin the model, the Headless binary's SHA-256,
@@ -31,8 +84,11 @@ it is in the evaluation identity, and a call whose template or wrapper no longer
 matches its pin fails (re-prepare the tasks). The script refuses to write a task
 whose model timeout plus margins (`judge.phase_seconds`: Headless's 30 s outer
 kill margin, a 3 s termination grace and 30 s for the scorer) does not fit the
-phase timeout: the judge has 3 minutes inside a 5-minute `score_timeout`, the
-classifier 5 minutes inside a 7-minute launch timeout.
+phase timeout. Deadlines now derive from the call plus four bounded 60-second preflight calls, the 30-second outer
+kill margin, 3-second termination grace and 30 seconds of scorer work: 483 seconds for the default judge and
+603 seconds for the classifier. These are worst-case allowances, not expected call durations. Before a batch,
+health-check one development evaluation with `--set evaluate.repeats=1 --set evaluate.infra_retries=0`, inspect
+usage, and stop on any unknown cost before launching more calls.
 
 ### Validate the judge (live, small spend)
 
@@ -69,8 +125,8 @@ Write a manifest next to the prepared tasks (paths are relative to the manifest)
   "model": "github-copilot/gpt-6.1-sol",
   "effort": "high",
   "billing": "subscription",
-  "headless": "/home/paul/scratch/asta-plugins/references/headless-cli/dist/cli.js",
-  "work_root": "/home/paul/.asta/evolve/work/phase3-development-v3",
+  "headless": "/absolute/path/to/pinned-headless/dist/cli.js",
+  "work_root": "/absolute/path/outside-project/phase3-development",
   "timeout_seconds": 3600,
   "seed": 0,
   "tasks": [
@@ -81,8 +137,8 @@ Write a manifest next to the prepared tasks (paths are relative to the manifest)
      "reference_fitness": 0, "reference_kind": "theoretical",
      "reference_source": "zero normalized regret (fitness is the negated regret)"},
     {"name": "symbolic-regression-extrapolation", "path": "phase3-tasks-v6/symbolic-regression-extrapolation",
-     "reference_fitness": 0, "reference_kind": "theoretical",
-     "reference_source": "zero NMSE (fitness is the negated NMSE; unreachable with 1% noise, which alone gives about 0.00026)"},
+      "reference_fitness": 3.5926922873202183, "reference_kind": "best-known",
+      "reference_source": "generating-law noise floor, fitness is minus log10(mean NMSE); use the preparer's reference table"},
     {"name": "prompt-classification-12", "path": "phase3-tasks-v6/prompt-classification-12",
      "reference_fitness": 1, "reference_kind": "theoretical",
      "reference_source": "accuracy 1"},
@@ -239,11 +295,14 @@ universal-evolve benchmark plan manifest.json --estimates estimates.json --json
   `target_draw = {seed, target_sha256}`. Every arm of a replicate shares one
   target. These tasks evaluate contained (bubblewrap) in every arm.
 - **Proposer policy.** For OpenCode arms other than files mode, the runner installs
-  the no-tools wrapper as `HEADLESS_AGENT_BIN`. `run.json`'s `proposer_preflight`
+   the no-tools wrapper as `OPENCODE_CLI_BIN`. `run.json`'s `proposer_preflight`
   still shows Headless's own read-only invocation; the row's
   `proposer_tool_policy` and `<cell>/proposer-policy.json` record the effective
-  policy (deny all tools, MCP, plugins, skills and web search; empty global
-  configuration) and the wrapper's SHA-256.
+   policy (deny all tools, MCP, plugins, skills and web search; empty global
+   configuration) and the wrapper's SHA-256.
+- **Runtime pin.** Install the SDK and separate CLI following [headless.md](../docs/headless.md).
+  `matrix.json` records the CLI/SDK and wrapper fingerprints before dispatch. A changed or unrecorded runtime
+  blocks new cells; old cells remain measurable. Start a fresh campaign rather than upgrading one in place.
 - **Interruptions.** `matrix.json` exists from the start; a signalled campaign
   records `interruptions`. A cell directory that exists without a committed row is
   never replayed: it is measured and its spend counted whatever the threshold or
@@ -317,13 +376,17 @@ restated after it. Only the wrapper's refusal before dispatch (exit status 86,
 with no usage reported) is recorded as a call that cost nothing; every other
 failure without usage is unknown spend.
 
-## Adoption (plan §17.4, as implemented)
+## One-at-a-time adoption rule (plan §17.4, as implemented)
+
+This command applies the separate five-paired-replicate rule. The current feature-default study instead uses
+§17.6's registered factorial/configuration/MO analysis below. One-replicate regressions cannot establish adoption,
+but §17.6 does not require five replicates of each individual technique configuration.
 
 `benchmark adopt MATRIX --baseline ARM --technique ARM [--multiobjective |
 --capability-default]` and the publisher apply these rules to the pre-registered
 task lists only; rows for other tasks are ignored.
 
-- **Single-objective rule** on `circle-packing-rect-32`,
+- **Single-objective rule** on `strip-packing-75`,
   `function-minimization-10d`, `symbolic-regression-extrapolation`,
   `prompt-classification-12` and `k-module-6x6` (all five required; plan
   revision 7): at least two tasks where the median of π_T − π_v0 over the paired
@@ -389,6 +452,13 @@ universal-evolve benchmark decide sol-matrix/matrix.json --spec benchmarks/desig
 - The research arm needs `asta auth login` on the host; `run` refuses it otherwise.
 - Keep campaign directories on disk, not in a RAM-backed `/tmp`; each model call starts its own OpenCode server, so
   free memory limits how many cells can run at once.
+- Close calibration before collecting feature data; use the final task versions and fresh identities. The 52-cell
+  regression is exploratory context, not completion of the planned replicate/design blocks.
+- Use `benchmark estimates` on the latest complete matrices and `benchmark plan` on freshly built study manifests
+  without dispatch. Failed/unknown first-cohort calls are not baseline timing data. Feature-specific calls and joint
+  campaign contention need margins beyond the single-observation estimates.
+- Obtain a new explicit study authorization: the prior $60 regression threshold and the sizing values in
+  `design.json` are not approval to run this experiment.
 
 ## Publishing development evidence
 

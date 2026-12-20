@@ -1,0 +1,35 @@
+{
+  "schema": "universal-evolve/planning-snapshot/1",
+  "date": "2026-12-20",
+  "model_calls": 0,
+  "authorization": "none; estimates only",
+  "design": "universal-evolve/benchmarks/design.json (unchanged)",
+  "sources": [
+    {"matrix": ".asta/evolve/live-regression-20261219/luna-matrix/matrix.json", "manifest": ".asta/evolve/live-regression-20261219/luna.json", "cohort": "before evaluator-launch repair"},
+    {"matrix": ".asta/evolve/live-regression-20261219/sol-repaired-matrix/matrix.json", "manifest": ".asta/evolve/live-regression-20261219/sol-repaired.json", "cohort": "repaired"}
+  ],
+  "method": "benchmark estimates on complete baseline cells, then benchmark plan on registered design manifests with authorize=false; failed first Sol, smoke and judge excluded",
+  "observations_per_task_arm_model": 1,
+  "expected_equals_high": true,
+  "registered_cells": {"sol": 192, "luna": 95, "total": 287},
+  "baseline_cost_usd": {"sol": 106.460631325, "luna": 4.73044175, "total": 111.191073075},
+  "cell_hours": {"sol": 45.92217444444444, "luna": 9.985331944444445},
+  "scenarios": [
+    {"name": "conservative", "cells_at_once": {"sol": 2, "luna": 2}, "call_slots": {"sol_default": 4, "luna_default": 4}, "simulated_hours": {"sol": 23.15400617792858, "luna": 5.259735154529543}, "practical_overlapping_study_hours": [35, 45]},
+    {"name": "balanced", "cells_at_once": {"sol": 4, "luna": 2}, "call_slots": {"sol_default": 8, "luna_default": 4}, "simulated_hours": {"sol": 11.569832113895957, "luna": 5.259735154529543}, "practical_overlapping_study_hours": [18, 24]},
+    {"name": "registered_high_concurrency", "cells_at_once": {"sol": 8, "luna": 4}, "call_slots": {"sol_default": 16, "sol_luna_evaluator_pool": 32, "luna_default": 16}, "simulated_hours": {"sol": 5.7521225000000005, "luna": 2.504159999999999}, "practical_overlapping_study_hours": [9, 12], "condition": "joint current-main memory/call-limit soak required"}
+  ],
+  "calibration": {
+    "current_native_sol_progress": {"strip-packing-75": 0.44980376151609064, "function-minimization-10d": 0.6366355598835015, "symbolic-regression-extrapolation": 0.07360305856663787, "prompt-classification-12": 0.3495145631067963, "k-module-6x6": 0.4},
+    "required_progress_band": [0.2, 0.8],
+    "open_task": "symbolic-regression-extrapolation; investigate native weakness before retuning",
+    "all_five_tasks_three_arm_pilot": {"supported_cells": 14, "cells_at_once": 2, "simulated_hours": 1.8748958333333334, "cell_hours": 3.745783611111111, "baseline_cost_usd": 7.6764908499999995},
+    "engineering_hours": [8, 16],
+    "live_pilot_allowance_hours": [2, 4],
+    "pilot_cost_allowance_usd": [10, 20]
+  },
+  "regression_replay": {"luna_simulated_hours": 1.3695210946857892, "sol_simulated_hours": 3.5850994190095062, "sol_observed_elapsed_hours_approx": 4.92},
+  "feature_study_cost_allowance_usd": [125, 145],
+  "analysis_hours": [2, 4],
+  "caveats": ["single-observation fits are not confidence intervals", "feature-specific auxiliary calls and research work are absent from baseline estimates", "campaigns simulated separately; overlap assumes no additional contention", "task retuning invalidates timing/reference estimates and requires a fresh planner pass", "historical missing-usage attempts remain unknown and are not calibration/decision data", "new spending authorization and Asta research-arm authentication required"]
+}

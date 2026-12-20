@@ -9,6 +9,7 @@ from copy import deepcopy
 
 import jsonschema
 
+from .. import defaults
 from ..errors import EvolveError
 from ..formats import numbers
 
@@ -154,13 +155,14 @@ PROPOSER = obj(
         "model": S,
         "acp_agent": S,
         "acp_command": S,
-        "effort": enum("low", "medium", "high", "xhigh"),
+        "effort": enum(*defaults.EFFORTS),
         "mode": enum("files", "message"),
         "profile": enum("cooperative", "contained"),
         "billing": enum("subscription", "api", "auto"),
         "timeout": DURATION,
         "concurrency": POS,
         "max_prompt_bytes": INTEGER,
+        "docker_image": S,
         "command": ARGV,
         "usage_file": S,
     }
@@ -634,6 +636,29 @@ def schema(kind: str) -> dict:
     if kind not in REGISTRY:
         raise EvolveError(f"unknown_schema: {kind}", 2)
     result = deepcopy(REGISTRY[kind])
+
+    # JSON Schema defaults are annotations, never mutation during validation.
+    # Expose operational defaults from the same source used by normalize().
+    def annotate(node, values):
+        for key, value in values.items():
+            if key in node.get("properties", {}):
+                node["properties"][key] = {
+                    **deepcopy(node["properties"][key]),
+                    "default": deepcopy(value),
+                }
+
+    if kind in {"task", "run-config"}:
+        for section, values in (
+            ("evaluate", defaults.EVALUATOR),
+            ("context", defaults.CONTEXT),
+            ("evaluation", defaults.EVALUATION),
+            ("proposer", defaults.PROPOSER),
+            ("search", defaults.SEARCH),
+            ("budget", defaults.BUDGET),
+        ):
+            annotate(result["properties"][section], values)
+    elif kind == "proposer-config":
+        annotate(result, defaults.PROPOSER)
     result["$schema"] = "https://json-schema.org/draft/2020-12/schema"
     result["$id"] = f"https://universal-evolve.invalid/schemas/{kind}/1"
     result["properties"]["schema"] = {"const": f"universal-evolve/{kind}/1"}

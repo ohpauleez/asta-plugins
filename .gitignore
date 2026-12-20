@@ -28,5 +28,7 @@ skills-lock.json
 
 .envrc
 ci-tools/node_modules/
+ci-tools/opencode/node_modules/
+.evolve-tools/
 
 references/

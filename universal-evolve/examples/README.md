@@ -1,7 +1,8 @@
 # Example tasks
 
-These are the development tasks of plan §17.1, each with negative controls and traps. `validate` passes each one and
-rejects its controls:
+These include superseded demonstration tasks and the harder versioned suite of plan §17.1, with controls/traps and
+runtime requirements documented below. Validation requires the relevant runtime and dependencies; a skipped
+runtime check is not acceptance evidence:
 
 ```sh
 universal-evolve validate examples/circle-packing-26 \
@@ -17,7 +18,8 @@ universal-evolve validate examples/circle-packing-26 \
 | `k-module` | `pipeline.py`: `configure()` picks 4 of 5 options each | Modules right / 4, maximize | Split, contained; the target is hidden from execute | None (development only) |
 | `kernel-speed` | `src/lib.rs`: `crc32c(data)` in safe Rust | Geometric mean of ns/byte, minimize | Offline build and a fixed harness, contained in a pinned Rust image | New sizes and seeds |
 
-`prompt-classification` is not here: `scripts/prepare-phase3.py` builds it from Banking77, which is downloaded, not
+The current `prompt-classification-12` is not bundled here: `scripts/prepare-phase3.py` builds it from the settled
+twelve-intent Banking77 data with the pinned Luna classifier. Banking77 is downloaded, not
 bundled (`benchmarks/BANKING77.md`).
 
 ### The harder development suite
@@ -33,7 +35,7 @@ packing), and the prompt task's seed already scored accuracy 1. These tasks repl
 | `strip-packing-50` | `pack.py`: `construct(radii)` returns the centres of 50 circles with given radii in the strip [0, L] × [0, 1] | Length L, minimize | Split; floating-point check with a 1e-9 tolerance | `verify`: an independent exact check in rational arithmetic |
 | `strip-packing-75` | The same with 75 circles | Length L, minimize | Split; floating-point check with a 1e-9 tolerance | `verify`: an independent exact check in rational arithmetic |
 | `function-minimization-10d` | `search.py`: `minimize(f, lo, hi, dim, budget, rng)`, `f` takes a list of 10 floats | Mean normalized regret, minimize | Split; the harness serves `f` and counts calls (at most 200); 3 repeats with new shifts and random orthogonal rotations | Griewank, Michalewicz, Styblinski–Tang, Salomon and Happy Cat |
-| `symbolic-regression-extrapolation` | `model.py`: `N_PARAMS`, `predict(X, params)` | Mean NMSE over two laws on points beyond the fit range, minimize | Split; parameters fitted with SciPy on the lower part of each range | Fit on all development data, predict a range further out |
+| `symbolic-regression-extrapolation` | `model.py`: `N_PARAMS`, `predict(X, params)` | log10 of mean normalized MSE over two laws on points beyond the fit range, minimize | Split; parameters fitted with SciPy on the lower part of each range | Fit on all development data, predict a range further out |
 | `k-module-6x6` | `pipeline.py`: `configure()` picks one of 6 options for each of 6 modules | Modules right / 6, maximize | Split, contained; the target is hidden from execute | None (development only) |
 
 `circle-packing-rect-32` failed calibration (below): it stays as a smoke test and for comparison across engines
@@ -43,6 +45,21 @@ the slot; `strip-packing-50` stays as an example and as the pilot's evidence. `s
 derives `budgeted-minimization-10d` and
 `parsimonious-regression-extrapolation` from them (`universal_evolve.examples.multiobjective`) and builds
 `prompt-classification-12` from Banking77.
+
+**Current calibration (2026-12-20):** `strip-packing-75` is the fifth adoption task, not an open choice. The completed
+Headless-main regression has four native Sol baselines in the 0.2–0.8 band; symbolic regression was below band at
+π 0.0736 despite stronger export arms. Fresh unchanged symbolic cells reach 0.0000/0.3723, while explicit public
+fit observations reach 0.9010/0.7831 (one above band). The other four native baselines recheck in band. Diagnosis
+is complete, but a justified versioned information/threading amendment and fresh calibration are needed before
+technique data. Do not silently replace these examples or use held-out data to tune them. Older
+pilot scores below remain historical. See [current status](../docs/project-status.md) and
+[live comparison](../docs/live-headless-regression.md) and [diagnosis](../docs/calibration-diagnosis.md).
+
+The subsequent [completed readiness follow-up](../docs/pre-study-readiness.md) selects prepared **full-fit-v2**:
+all fit observations, fixed per-law restart schedules and explicit one-thread numerical policies. It confirms
+symbolic calibration at 0.5309/0.5814/0.5634 (post-fix 0.4339); the other four selected baselines are also in band.
+These original example directories remain historical and unchanged. Do not confuse their earlier unamended
+calibration failure with the now-confirmed prepared suite, or infer feature/held-out study authorization.
 
 ## What each task needs
 

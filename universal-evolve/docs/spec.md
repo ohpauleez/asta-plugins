@@ -1,7 +1,8 @@
 # universal-evolve: normative specification
 
-Generated from revision 7 of the implementation plan, sections 4–10, verbatim.
-Source SHA-256: `d836c3c4ab31abaa5ceff51a56d8b87c4bd67f1f661984e3e9c9da3f5eed6f69`.
+Generated from revision 8 of the implementation plan, sections 4–10.
+Contract text is verbatim; repository-relative reference links resolve to the supported immutable pins.
+Source SHA-256: `84b35476932e71d2d2bb930b32924af2dd98d1cf437dd0b570276a786ae050c3`.
 
 **This specification is the target contract, not a claim that every
 capability or evidence obligation has been implemented.** See
@@ -953,7 +954,7 @@ run --rm --network none --read-only --pids-limit 512 --memory <mb>m --cpus <n> \
 | `python-function` | split | `execute` runs the candidate in a child `python -I` process. The harness serves any oracle calls over a pipe and counts them in the parent. The child writes JSON outputs to `{exec_out}`. `score` validates and scores them |
 | `external` | split | `execute` builds offline and runs the candidate binary through a fixed harness. `score` checks outputs against a reference recomputed from seeded inputs |
 | `prompt` | single | No candidate code runs. Model calls go through a tool-free Headless agent (Claude or Codex `--allow none`, or OpenCode v2 through the no-tools wrapper, §7.3), and their usage is returned in `result.json.usage`. An answer the candidate's prompt made malformed is `valid: false` with feedback, not an evaluator `error` |
-| `model-discovery` | split | For discovering laws and models from data (SLDAgent; see [`references/openevolve/examples/sldbench/`](references/openevolve/examples/sldbench/)). The candidate `law.py` defines `expression(X, theta)` and `fit(X, y) -> theta`. `execute` calls `fit` on the fit split under a time limit and writes predictions; `score` computes the error on a split that **tests extrapolation**, not a random one, and returns per-group `instances`. The held-out final is a disjoint regime |
+| `model-discovery` | split | For discovering laws and models from data (SLDAgent; see [`references/openevolve/examples/sldbench/`](https://github.com/algorithmicsuperintelligence/openevolve/tree/e833158b1732a8cbad19eb1893212495ef9ff194/examples/sldbench/)). The candidate `law.py` defines `expression(X, theta)` and `fit(X, y) -> theta`. `execute` calls `fit` on the fit split under a time limit and writes predictions; `score` computes the error on a split that **tests extrapolation**, not a random one, and returns per-group `instances`. The held-out final is a disjoint regime |
 | `judge` (component, v1) | used inside `score` | An LLM judge for qualities a formula cannot capture: simplicity, whether the code matches its docstring, cheating such as enumerating every object (the bijection study). The rubric, the pinned judge model, the Headless binary's SHA-256, and the SHA-256 of the judge's prompt template and of the no-tools wrapper live in an `inputs` file, so they are all part of the evaluation identity; a call whose template or wrapper no longer matches its pin fails. The submission reaches the judge as one JSON string, with the instructions restated after it, so the code cannot pose as instructions. Calls go through a tool-free agent (as for `prompt`), their usage is returned in `result.json.usage`, and the judge's outputs become gates or metrics, never the whole score. A malformed judge answer fails closed (the gate is false). The judge's timeout plus Headless's kill margin, a 3 s termination grace and 30 s for the scorer must fit in `score_timeout`. Judges are nondeterministic, so tasks that use one set `repeats ≥ 3`; the acceptance task ships traps that pass the exact check and must be rejected by the judge |
 
 Each template ships with a negative control and with adversarial hooks for `validate --adversarial` (§6.7). In the
@@ -970,11 +971,11 @@ split templates, `execute` reports a candidate's failure on stderr and exits non
   estimate, then MILP). Put certification in the last stage, or in a `verify` final (§9) when it is too slow to run
   on every survivor.
 - **Gate, then optimize.** Express constraints as `gates` or `valid`, never as a penalty inside the score. OpenEvolve's
-  [`background_blur`](references/openevolve/examples/background_blur/evaluator.py) gates on SSIM before scoring speed,
-  and its [`r_robust_regression`](references/openevolve/examples/r_robust_regression/evaluator.py) shows what goes
+  [`background_blur`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/examples/background_blur/evaluator.py) gates on SSIM before scoring speed,
+  and its [`r_robust_regression`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/examples/r_robust_regression/evaluator.py) shows what goes
   wrong otherwise: averaging lower-is-better errors into the score rewarded larger errors (OpenEvolve issue #631).
 - **Timing tasks** measure the reference in the same launch and score the ratio, so host drift cancels
-  ([`ml_accelerated_solvers`](references/openevolve/examples/ml_accelerated_solvers/evaluator.py) scores the
+  ([`ml_accelerated_solvers`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/examples/ml_accelerated_solvers/evaluator.py) scores the
   geometric mean of the worst per-problem speedups).
 - **Report failures, don't crash.** A scorer that returns `valid: false` with a reason gives the `fix` operator
   something to work with; an evaluator that dies is an infrastructure `error`, retried and shown to nobody.
@@ -1070,22 +1071,23 @@ agent = "opencode"         # claude | codex | opencode | pi | gemini | cursor | 
 acp_agent = ""             # required for agent = "acp" unless acp_command is set
 acp_command = ""
 model = ""                 # empty uses the Headless or agent default
-effort = "high"            # low | medium | high | xhigh
+effort = "high"            # none | minimal | low | medium | high | xhigh | max | ultra
 mode = "message"           # message | files
 profile = "cooperative"    # cooperative | contained
 billing = "subscription"   # claude/codex only: subscription | api | auto
 timeout = "15m"
 concurrency = 2
 max_prompt_bytes = 0       # 0 = take it from the capability matrix
+# docker_image = "registry/image@sha256:..." # optional, contained only; full 64-hex digest
 ```
 
-**Capability matrix** (Headless 0.7.0, and the 0.7.1 fork for OpenCode v2; the preflight checks these):
+**Capability matrix** (Headless upstream main at the D4 pin; the preflight checks these):
 
 | Agent | `--allow none` | `--output-schema` | What read-only allows | Prompt transport | `--docker` | Billing policy |
 |---|---|---|---|---|---|---|
 | `claude` | Yes: local one-shot, Claude Code ≥ 2.1.299, not with `--docker` or `--session` | Yes, local one-shot | Read, Grep, Glob, LS, WebFetch, WebSearch (host-wide) | stdin | Yes | Yes |
 | `codex` | Yes: local one-shot, not with `--docker`, `--session` or `--profile` | Yes, local one-shot | Read-only sandbox plus web search | stdin | Yes | Yes |
-| `opencode` | **No** | **No** | v1: `read`, `webfetch`, `websearch`, `codesearch` allowed (host-wide); edit, bash and task denied. v2 (fork, `--standalone`): `read`, `glob`, `grep`, `webfetch`, `websearch` (host-wide); every other action, Code Mode included, denied | **argv** (≤ 120,000 bytes, below Linux's 128 KiB per-argument limit; visible in process lists) | Yes | No (native auth) |
+| `opencode` | **No** | **No** | v1: `read`, `webfetch`, `websearch`, `codesearch` allowed (host-wide); edit, bash and task denied. v2 (`--standalone`): read/glob/grep/webfetch/websearch/codesearch allowed (host-wide); default-deny permissions and matching `tool.use` policies. Higher-precedence configuration can override inline policies: this is not host isolation | **argv** (≤ 120,000 bytes, below Linux's 128 KiB per-argument limit; visible in process lists) | Yes | No (native auth) |
 | `pi`, `cursor`, `antigravity` | No | No | Agent-specific | argv | Yes | No |
 | `gemini` | No | No | Plan mode | stdin | Yes | No |
 | `acp` | No | No | Backend-specific | stdin | Yes | No |
@@ -1106,16 +1108,27 @@ configured value above an agent's limit is rejected.
 **Preflight checks:**
 
 - `headless --check`;
-- the Headless version (≥ 0.7.0) and SDK protocol;
+- the Headless version (≥ 0.8.0) and exact-integer SDK protocol 1, with successful envelopes and commands;
 - the native agent binary and its version (Claude ≥ 2.1.299 for `none`);
 - Docker availability for the contained profile;
-- OpenCode v2 needs a Headless that advertises the `opencode-v2` capability (the fork, 0.7.1). Upstream 0.7.0
-  passes v1-only flags, and v2's shared background service ignores the permissions Headless supplies, so
-  `--allow read-only` would not hold;
-- a contained OpenCode without the `opencode-docker-auth-seed` capability is recorded as API-key-only;
+- OpenCode requires the upstream-main command contract: `opencodeVersion`, a static `--title headless`, correct
+  provider/model identity (split at the first slash only), v2 `--standalone` and `model#variant` with no `--variant`,
+  `--archived` on native versions ≥2.2.6, and default-deny permissions plus matching read-only `tool.use` policies.
+  Missing contract fields fail with exit 7 and installation guidance. Released 0.8.0 lacks fixes even though its
+  version equals main's; fork `features` markers are not required or trusted;
+- upstream does not seed OpenCode's `auth.json` or host database into containers: supported API-key variables are
+  required. With `docker_image`, preflight probes that exact digest with no network, credentials or mounts and
+  derives `HEADLESS_OPENCODE_VERSION` from the image, never the host. Without an explicit image the default native
+  version is unverified (Headless constructs a v1 command); this cannot establish v2 containment acceptance;
 - `acp` has a backend;
 - `--print-command --json` for the chosen combination, with the attempt's container-name arguments (this does not
   run the agent).
+
+The preflight record includes the supported source pin, resolved CLI path and SHA-256, a build fingerprint of its
+compiled modules and package/lock metadata when discoverable, SDK version/source revision when discoverable, and
+the contract checked. Unknown installed provenance remains null; the supported pin is not a claim about an unknown
+installation. Main's effort levels are forwarded unchanged; support remains native-model-specific, never silently
+downgraded. No new backend is enabled by this dependency update.
 
 **Exact option mapping** (a tested contract):
 
@@ -1129,10 +1142,11 @@ configured value above an agent's limit is rejected.
 | JSON schema (claude or codex, message × cooperative) | `output_schema=<path>` | `--output-schema` |
 | workspace | `work_dir=` | `--work-dir` |
 | contained | `docker=True` | `--docker` |
+| `docker_image` | `docker_image=` | `--docker-image` (contained only, digest required) |
 | container name (contained) | `docker_args=["--name=<name>"]` | `--docker-arg --name=<name>` (two arguments; Headless rejects `--docker-arg=…`) |
 | `timeout` | `timeout_seconds=<int>`, `process_timeout_seconds=<timeout + 30>` | `--timeout <s>`; plus an outer kill at timeout + 30 s |
 | usage | `usage=True` → `RunResult.usage` | `--usage` (the last stdout line is JSON) |
-| `billing` | `env={"HEADLESS_BILLING": …}` (`run()` has no billing argument in v0.7.0) | `--billing <policy>` |
+| `billing` | `env={"HEADLESS_BILLING": …}` (`run()` has no billing argument at the pin) | `--billing <policy>` |
 | `acp_agent`, `acp_command` | `acp_agent=`, `acp_command=` | `--acp-agent`, `--acp-command` |
 
 **Agent environment.** Agents never inherit the variables by which a calling harness marks its session
@@ -1142,13 +1156,16 @@ gets an `opencode.json` that pins the `build` agent. Headless's permissions (`OP
 precedence over it. A contained worker runs with only the filtered environment (its own `os.environ` is replaced),
 because the SDK merges `os.environ` into any environment it is given; it stages only named authentication files
 (OpenCode v1: `.local/share/opencode/auth.json`; v2 keeps logins in its database, which is never copied). An
-operator may wrap a cooperative agent's executable with the fork's `HEADLESS_AGENT_BIN` (for example a bubblewrap
-script); Headless refuses it with `--docker`, and contained workers drop it. Headless's `run_cli` stops an agent with
+operator may replace the OpenCode binary with `OPENCODE_CLI_BIN` (or `OPENCODE_BIN`), or wrap local execution with
+`HEADLESS_EXEC_WRAPPER`/`--exec-wrapper` (for example bubblewrap). These mechanisms are distinct; an obsolete
+`HEADLESS_AGENT_BIN` fails rather than being ignored, and execution wrappers cannot combine with Docker. Contained
+workers drop host binary overrides and unrelated environment. The engine's `run_cli` stops an agent with
 SIGTERM to its process group, then SIGKILL after a 3 s grace. `run_cli` can be cancelled; a cancelled attempt is
 `cancelled`, not retried, with the usage Headless reported, else `missing`.
 
 **OpenCode no-tools wrapper.** For evaluator, judge and tool-free proposer calls on OpenCode v2 (which has no
-`--allow none`), the engine ships `templates/opencode_no_tools.py`, used as `HEADLESS_AGENT_BIN`. For `run` it starts
+`--allow none`), the engine ships `templates/opencode_no_tools.py`, used as `OPENCODE_CLI_BIN`. A shared environment
+helper preserves the underlying native binary separately and refuses recursion. For `run` it starts
 a private `opencode serve` on a port the server chooses, with a random password passed in the environment, an empty
 `XDG_CONFIG_HOME` (the data directory, which holds v2 logins, is unchanged), project and Claude Code configuration
 disabled, sharing off, and deny-everything permissions with `tool.use`, `mcp.use`, `plugin.use`, `skill.use` and
@@ -1391,9 +1408,9 @@ is flagged in `status`, `best` and reports.
 | Private metrics | Never exposed | Not exported | Not exported (stored as Shinka `private`, which its prompts don't show) |
 | Held-out evaluator | `finalize` | Never exported; `import` then `finalize` | Same |
 | `verify` final | `verify` | Never exported; `import` then `verify` | Same |
-| Several seeds (`candidate.seeds`) | Yes | `database.island_initial_programs` (seed *i* → island *i*; island 0 holds the primary seed and must be `null` there); `num_islands` is raised to seeds + 1 when needed, which `export.json` records ([`config.py`](references/openevolve/openevolve/config.py), `validate_island_initial_programs`) | **Rejected** (`shinka_run` takes one initial program) |
+| Several seeds (`candidate.seeds`) | Yes | `database.island_initial_programs` (seed *i* → island *i*; island 0 holds the primary seed and must be `null` there); `num_islands` is raised to seeds + 1 when needed, which `export.json` records ([`config.py`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/openevolve/config.py), `validate_island_initial_programs`) | **Rejected** (`shinka_run` takes one initial program) |
 | Injections and notes | Yes | Not exported (native loop only) | Same |
-| Multi-objective tasks | Yes (§8.6) | The engine's combined score is `combined_score`, and the objectives are `task_<name>` metrics. `--mo-features` also makes the objectives MAP-Elites `feature_dimensions`, the pattern of OpenEvolve's [`background_blur`](references/openevolve/examples/background_blur/README.md) example; a child that is not ranked then carries each objective's worst bound as a placeholder, which `import` ignores. The front, front inspirations and Pareto selection are **not preserved**; `import` recomputes the front | The combined score is `combined_score` and the objectives are `public` metrics. `--mo-features` is **rejected**. The front is not preserved; `import` recomputes it |
+| Multi-objective tasks | Yes (§8.6) | The engine's combined score is `combined_score`, and the objectives are `task_<name>` metrics. `--mo-features` also makes the objectives MAP-Elites `feature_dimensions`, the pattern of OpenEvolve's [`background_blur`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/examples/background_blur/README.md) example; a child that is not ranked then carries each objective's worst bound as a placeholder, which `import` ignores. The front, front inspirations and Pareto selection are **not preserved**; `import` recomputes the front | The combined score is `combined_score` and the objectives are `public` metrics. `--mo-features` is **rejected**. The front is not preserved; `import` recomputes it |
 | `instances`, `fingerprint`, `products` | Yes | `instances` as visible `task_` metrics when few (≤ 16); fingerprints and products are not exported, so imported runs have no catalogue | Same |
 | Budget units | §5.3 | `max_iterations` = proposals; no evaluation budget (documented) | `num_generations` = proposals + 1, because Shinka counts the seed as generation 0; resampling recorded (§17) |
 | Islands | §8 | `num_islands` from `search.islands` | `db.num_islands` from `search.islands`; Shinka's island copies are dropped on `import` |
@@ -1404,7 +1421,7 @@ is flagged in `status`, `best` and reports.
 
 ### 10.2 `export --to openevolve`
 
-All OpenEvolve paths below are relative to [`references/openevolve/`](references/openevolve/), at the pinned commit
+All OpenEvolve paths below are relative to [`references/openevolve/`](https://github.com/algorithmicsuperintelligence/openevolve/tree/e833158b1732a8cbad19eb1893212495ef9ff194/), at the pinned commit
 (Appendix D).
 
 **Generated files:**
@@ -1422,9 +1439,9 @@ All OpenEvolve paths below are relative to [`references/openevolve/`](references
     task, each `task_<objective>` set to its worst bound (OpenEvolve's MAP-Elites `feature_dimensions` require them;
     `import` ignores them for rows that are not ranked). An exception inside `evaluate()` becomes
     `error:evaluator_exception: …` with the same placeholders. OpenEvolve's
-    `is_failed_evaluation` ([`openevolve/utils/metrics_utils.py`](references/openevolve/openevolve/utils/metrics_utils.py))
+    `is_failed_evaluation` ([`openevolve/utils/metrics_utils.py`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/openevolve/utils/metrics_utils.py))
     treats any non-numeric `error` value as a failure, and `ProgramDatabase._program_rank_key`
-    ([`openevolve/database.py`](references/openevolve/openevolve/database.py)) ranks failures below every valid
+    ([`openevolve/database.py`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/openevolve/database.py)) ranks failures below every valid
     program, including programs with negative scores. Best-program selection, island bests, cell replacement and the
     archive all use that key. (`get_best_program(metric=…)` with an explicit metric does not, so neither the bridge
     nor `import` uses it.)
@@ -1436,7 +1453,7 @@ All OpenEvolve paths below are relative to [`references/openevolve/`](references
   `evaluation-usage.jsonl` (usage from finished launches, or one `missing` record per interrupted launch), which the
   bridge and `import` count. `eval-once` stops at the plan's worst case; `evaluator.timeout` is that plus 60 s, so the
   row is written before OpenEvolve gives up; `export.json` records both under `timeouts`.
-- `config.yaml`, with only keys OpenEvolve's dataclasses define ([`openevolve/config.py`](references/openevolve/openevolve/config.py)):
+- `config.yaml`, with only keys OpenEvolve's dataclasses define ([`openevolve/config.py`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/openevolve/config.py)):
   - `max_iterations` = proposals, `checkpoint_interval`, `random_seed`;
   - `max_code_length` ≥ `candidate.max_bytes`. The default of 10,000 characters would otherwise reject children; the
     check runs in `openevolve/process_parallel.py` before evaluation;
@@ -1467,16 +1484,16 @@ and `bridge openevolve` itself refuses to spend without a threshold or the flag.
 **`--llm` choices:**
 
 - `headless` (default): `llm.manual_mode: true` with the `openai` provider (manual mode exists only in `OpenAILLM`,
-  [`openevolve/llm/openai.py`](references/openevolve/openevolve/llm/openai.py)), plus the bridge.
+  [`openevolve/llm/openai.py`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/openevolve/llm/openai.py)), plus the bridge.
 - `claude_code`, `copilot_cli` or `codex_app_server`: OpenEvolve's own providers
-  ([`openevolve/llm/ensemble.py`](references/openevolve/openevolve/llm/ensemble.py)). Usage provenance is unavailable,
+  ([`openevolve/llm/ensemble.py`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/openevolve/llm/ensemble.py)). Usage provenance is unavailable,
   which is recorded. An unknown provider name silently falls back to `openai`, so the exporter checks the name.
 - `openai`: an OpenAI-compatible endpoint.
 
 ### 10.3 `bridge openevolve <output-dir>`
 
-- **Queue** (manual mode, [`openevolve/controller.py`](references/openevolve/openevolve/controller.py) and
-  [`openevolve/llm/openai.py`](references/openevolve/openevolve/llm/openai.py)):
+- **Queue** (manual mode, [`openevolve/controller.py`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/openevolve/controller.py) and
+  [`openevolve/llm/openai.py`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/openevolve/llm/openai.py)):
   `<output_dir>/manual_tasks_queue/<uuid>.json`, with fields `{id, created_at, model, display_prompt, messages,
   meta: {max_tokens, max_completion_tokens, temperature, top_p, reasoning_effort, verbosity}}`. The answer is
   `<uuid>.answer.json` containing `{"answer": "<text>"}`.
@@ -1507,7 +1524,7 @@ and `bridge openevolve` itself refuses to spend without a threshold or the flag.
 ### 10.4 `import --from openevolve`
 
 - **Source:** `evolution_trace.jsonl` and its failures file, named from the trace's stem
-  (`evolution_trace_failures.jsonl`; [`openevolve/evolution_trace.py`](references/openevolve/openevolve/evolution_trace.py)).
+  (`evolution_trace_failures.jsonl`; [`openevolve/evolution_trace.py`](https://github.com/algorithmicsuperintelligence/openevolve/blob/e833158b1732a8cbad19eb1893212495ef9ff194/openevolve/evolution_trace.py)).
   The failures file holds only iterations that produced no child; evaluated children that failed are in the main
   trace. OpenEvolve writes each file only once it has a row, so either file shows that tracing was on.
   `history_complete = true` when every iteration up to the last checkpoint is in one file or the other, the
@@ -1540,26 +1557,26 @@ and `bridge openevolve` itself refuses to spend without a threshold or the flag.
 
 ### 10.5 `export --to shinkaevolve` and the Headless shim
 
-All Shinka paths below are relative to [`references/ShinkaEvolve/`](references/ShinkaEvolve/), at the pinned commit
+All Shinka paths below are relative to [`references/ShinkaEvolve/`](https://github.com/SakanaAI/ShinkaEvolve/tree/9de6a24642f91367ed25af3b3b91619610bbe28d/), at the pinned commit
 (Appendix D).
 
 **Generated files:**
 
 - `initial.<ext>`. The extension must be in `SUPPORTED_INITIAL_EXTENSIONS`
-  ([`shinka/cli/run.py`](references/ShinkaEvolve/shinka/cli/run.py)). Shinka's Python API also accepts Markdown
+  ([`shinka/cli/run.py`](https://github.com/SakanaAI/ShinkaEvolve/blob/9de6a24642f91367ed25af3b3b91619610bbe28d/shinka/cli/run.py)). Shinka's Python API also accepts Markdown
   candidates, but `shinka_run` does not, and the exporter only targets `shinka_run`.
 - A **self-contained** `evaluate.py`. Shinka copies it into the results directory and runs it there as
   `python evaluate.py --program_path P --results_dir D` without setting a working directory
-  ([`shinka/core/async_runner.py`](references/ShinkaEvolve/shinka/core/async_runner.py),
-  [`shinka/launch/scheduler.py`](references/ShinkaEvolve/shinka/launch/scheduler.py)), so imports of sibling files
+  ([`shinka/core/async_runner.py`](https://github.com/SakanaAI/ShinkaEvolve/blob/9de6a24642f91367ed25af3b3b91619610bbe28d/shinka/core/async_runner.py),
+  [`shinka/launch/scheduler.py`](https://github.com/SakanaAI/ShinkaEvolve/blob/9de6a24642f91367ed25af3b3b91619610bbe28d/shinka/launch/scheduler.py)), so imports of sibling files
   would break. It uses absolute paths and calls `universal-evolve eval-once` for the full §6 plan. It writes
-  ([`shinka/core/wrap_eval.py`](references/ShinkaEvolve/shinka/core/wrap_eval.py)):
+  ([`shinka/core/wrap_eval.py`](https://github.com/SakanaAI/ShinkaEvolve/blob/9de6a24642f91367ed25af3b3b91619610bbe28d/shinka/core/wrap_eval.py)):
   - `metrics.json`: `combined_score` (fitness, or 0.0 when not ranked), `public` (visible metrics with the `task_`
     prefix), `private` (empty), and `text_feedback`;
   - `correct.json`: `{"correct": <ranked>, "error": <reason or null>}`. `correct` must be a JSON boolean, and the
     script exits 0 whenever it wrote both files (Shinka rejects a non-zero exit with `correct: true`).
 - `shinka.yaml`, in the `evo`/`db`/`job` sections that `shinka_run` reads; it rejects unknown keys
-  ([`shinka/cli/run_config.py`](references/ShinkaEvolve/shinka/cli/run_config.py)):
+  ([`shinka/cli/run_config.py`](https://github.com/SakanaAI/ShinkaEvolve/blob/9de6a24642f91367ed25af3b3b91619610bbe28d/shinka/cli/run_config.py)):
   - `evo.llm_models: ["headless/<agent>@<model>?effort=<e>"]`; the model is always pinned (export refuses an empty
     model, exit 2);
   - `evo.embedding_model: null`, `evo.use_text_feedback: true`;
@@ -1572,8 +1589,8 @@ All Shinka paths below are relative to [`references/ShinkaEvolve/`](references/S
   - `evo.max_api_costs` only if `--shinka-max-api-costs` is given explicitly (Shinka's own semantics; documented).
 - `shim.toml` (the policy) and `export.json`.
 - `run.sh`: sets `SHINKA_HEADLESS_COMMAND="universal-evolve shim headless --policy <export>/shim.toml --"` and
-  `SHINKA_HEADLESS_TIMEOUT` = the proposer timeout + 305 s (Headless's 30 s kill margin, 240 s for the shim's
-  preflight, and 35 s for shutdown), recorded in `export.json`.
+`SHINKA_HEADLESS_TIMEOUT` = the proposer timeout + 365 s (Headless's 30 s kill margin, 300 s for the shim's
+  preflight including the optional image probe, and 35 s for shutdown), recorded in `export.json`.
 
 **Refusals at export:** a Headless proposer without `budget.cost_usd > 0` unless `--no-cost-limit` (exit 7, recorded
 in `export.json` and the policy); `--mo-features`, Claude with `billing = "api"`, and the task kinds in §10.1 (exit 3).
@@ -1599,7 +1616,7 @@ read-only --usage [--model M] [--reasoning-effort E]`), then:
    evaluator-usage lines count as `missing`.
 
 The shim also answers `--check`, which Shinka uses to test availability. Shinka builds the argument list in
-[`shinka/llm/providers/headless.py`](references/ShinkaEvolve/shinka/llm/providers/headless.py): it writes each prompt
+[`shinka/llm/providers/headless.py`](https://github.com/SakanaAI/ShinkaEvolve/blob/9de6a24642f91367ed25af3b3b91619610bbe28d/shinka/llm/providers/headless.py): it writes each prompt
 to `<results_dir>/headless_prompts/prompt_<hex>.md`, and for the `claude` agent it removes `ANTHROPIC_API_KEY` and
 `CLAUDE_CODE_OAUTH_TOKEN` from the environment. The shim's preflight therefore checks that subscription
 authentication works without them. Shinka serializes Headless calls behind a process-wide lock, so Headless
@@ -1610,7 +1627,7 @@ generations.
 
 ### 10.6 `import --from shinkaevolve`
 
-- **Reads** ([`shinka/database/dbase.py`](references/ShinkaEvolve/shinka/database/dbase.py)):
+- **Reads** ([`shinka/database/dbase.py`](https://github.com/SakanaAI/ShinkaEvolve/blob/9de6a24642f91367ed25af3b3b91619610bbe28d/shinka/database/dbase.py)):
   - `programs.sqlite`, table `programs`: `id`, `parent_id`, `generation`, `combined_score`, `public_metrics`,
     `private_metrics`, `correct`, `text_feedback`, `island_idx`, and `metadata` (a JSON object holding the patch
     type and the model name);
@@ -1636,7 +1653,7 @@ generations.
 ### 10.7 Fidelity checks (release gates)
 
 A required CI job, `compat`, runs on release tags and is optional on pull requests. It installs **pinned** OpenEvolve
-(`e833158b…`) and Shinka (`9de6a246…`), the commits under `references/` (Appendix D), plus Headless 0.7.0, and
+(`e833158b…`) and Shinka (`9de6a246…`), the commits under `references/` (Appendix D), plus Headless main at D4's pin, and
 checks:
 
 1. **Configuration.** Generated configurations load in each engine's own loader. OpenEvolve's loader drops unknown
@@ -1654,5 +1671,12 @@ checks:
    `import` recomputes equals the native front on a fixed candidate set.
 
 A release claims support only for the versions in this matrix.
+
+Revision 8 adds the real pinned main CLI and SDK contract tests to this gate. Stub native agents exercise every
+supported mode/profile combination, expanded efforts, provider identity, version-probe failure, wrapper replacement,
+timeouts and usage without model spending. Real OpenCode v2 is checked against a local mock provider for no-tools
+isolation and cleanup. Docker command-printing stubs are not containment evidence. The reusable
+`.github/workflows/evolve.yml` installs the pinned dependencies, is required by `tests-ok`, and runs on release tags;
+missing Headless/OpenCode/reference engines fail instead of silently skipping these required checks.
 
 ---

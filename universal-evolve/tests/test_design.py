@@ -133,6 +133,7 @@ SPEC = {
     },
     "campaigns": {
         "sol": {
+            "decides": True,
             "baseline_replicates": 3,
             "factorial_replicates": 2,
             "configuration_replicates": 2,
@@ -191,15 +192,22 @@ def simulate(arms, effects, *, noise=0.02, seed=1):
                         "arm": arm["name"],
                         "replicate": replicate,
                         "status": "completed",
+                        "mode": "live",
+                        "phase": "development",
+                        "scoring_identity": "test-oracle-" + str(replicate),
                         "features": active,
                         "measures": {
                             "budget_complete": True,
+                            "history_complete": True,
                             "progress": 0.4 + gain + rng.gauss(0, noise),
                             "valid_rate": 0.9 + rng.gauss(0, 0.01),
                             "logical_proposals": 10,
                             "proposer_total_tokens_per_proposal": 1000
                             * (1 + rng.gauss(0, 0.02)),
-                            "usage": {"cost_by_basis": {"native-reported": 0.5}},
+                            "usage": {
+                                "cost_by_basis": {"native-reported": 0.5},
+                                "unknown_cost_records": 0,
+                            },
                             "evaluator_launches": launches * (1 + rng.gauss(0, 0.02)),
                             "hypervolume": 0.7 + gain + rng.gauss(0, noise),
                             "best_combined_score": 0.8 + rng.gauss(0, noise / 4),
@@ -360,10 +368,12 @@ def test_design_and_decide_commands(tmp_path):
     base.write_text(
         dumps(
             {
+                "schema": "universal-evolve/benchmark/1",
+                "mode": "live",
                 "tasks": [
                     {"name": t, "path": t, "reference_fitness": 1}
                     for t in ["t1", "t2", "t3", "s1", "m1", "m2"]
-                ]
+                ],
             }
         )
     )
@@ -385,9 +395,50 @@ def test_design_and_decide_commands(tmp_path):
     assert result.exit_code == 0, result.output
     manifest = loads(out.read_bytes())
     assert manifest["model"] == "m" and manifest["replicates"] == 3
+    assert manifest["authorize"] is False
+    manifest["authorize"] = True  # Synthetic fixture simulates explicit study approval.
+    out.write_text(dumps(manifest))
     rows = simulate(manifest["arms"], {"g0": {"t1": 0.2, "t2": 0.2, "t3": 0.0}})
     matrix = tmp_path / "matrix.json"
-    matrix.write_text(dumps({"results": rows}))
+    import hashlib
+
+    from universal_evolve.provenance import engine_artifact
+
+    for row in rows:
+        row.update(model="m", effort="high")
+        row["features"].update(
+            {name: row["features"].get(name, False) for name in SPEC["settings"]}
+        )
+        if row["task"] != "t2":
+            row["features"]["promo"] = False
+        row["measures"].update(
+            reference_fitness=1,
+            seed_fitness=0,
+            best_fitness=row["measures"]["progress"],
+            proposal_budget=10,
+        )
+    matrix.write_text(
+        dumps(
+            {
+                "schema": "universal-evolve/benchmark-matrix/1",
+                "results": rows,
+                "manifest_sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+                "feature_study": manifest["feature_study"],
+                "unknown_usage": False,
+                "headless_runtime": {"engine_artifact": engine_artifact()},
+                "task_artifacts": {
+                    t["name"]: {
+                        "schema": "universal-evolve/development-artifact/1",
+                        "files": {"evolve.toml": "0" * 64},
+                        "sha256": hashlib.sha256(
+                            dumps({"evolve.toml": "0" * 64}).encode()
+                        ).hexdigest(),
+                    }
+                    for t in manifest["tasks"]
+                },
+            }
+        )
+    )
     result = CliRunner().invoke(
         cli,
         [

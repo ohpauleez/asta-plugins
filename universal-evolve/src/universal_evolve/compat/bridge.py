@@ -125,7 +125,7 @@ class Bridge:
                 },
                 **{
                     k: settings[k]
-                    for k in ("acp_agent", "acp_command")
+                    for k in ("acp_agent", "acp_command", "docker_image")
                     if settings.get(k)
                 },
             },
@@ -477,12 +477,7 @@ def bridge_openevolve(
             "or pass --no-cost-limit",
             7,
         )
-    work_root = (
-        options.pop("work_root", None)
-        or Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
-        / "universal-evolve"
-        / "work"
-    )
+    work_root = options.pop("work_root", None) or headless.defaults.work_directory()
     from ..config import work_root as checked_work_root
 
     bridge = Bridge(

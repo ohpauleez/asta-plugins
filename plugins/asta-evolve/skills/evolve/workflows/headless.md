@@ -1,10 +1,16 @@
 # Native unattended loop
 
 Install optional SDK support from the **local** engine checkout if desired:
-`uv tool install /absolute/path/to/universal-evolve --with headless-cli`.
-Check `asta evolve doctor --json` and `headless --check` without making model calls.
-OpenCode v2 needs the Headless fork 0.7.1 or later (it advertises `opencode-v2`);
-preflight refuses upstream 0.7.0, whose read-only permissions v2 would ignore.
+`uv tool install '/absolute/path/to/universal-evolve[headless]'`.
+The executable is separate: `python3 /absolute/path/to/universal-evolve/scripts/install-headless.py`
+(Node.js 22+ and npm) builds upstream main at the SDK's immutable pin **plus the recorded local security/scoped-check
+patch**, using the reviewed lockfile and an all-severity audit. It refuses existing destinations. Expose the printed binary as
+`headless` on PATH or pass it with `--headless`; do not replace global tools silently.
+Check `asta evolve doctor --json` and `HEADLESS_CHECK_AGENTS=opencode headless --check` without making model calls.
+Use the patched build so that the latter does not probe unrelated real agents; the native runner scopes its check
+automatically. Initial readiness does not require real Claude runs or TLA+ execution.
+OpenCode needs the pinned main build, not released 0.8.0 despite its identical version. Preflight checks the
+command's version identity, v2 flags, static title/archival and policies; fork feature markers are not required.
 
 Configure `[proposer]` in the task (or `run` flags): kind `headless`, agent/model,
 effort, mode, profile, billing, timeout and concurrency (default 2). Start the run
@@ -14,7 +20,8 @@ the agent reports, then run in the background with the harness shell tool:
 ```sh
 asta evolve start TASK --run RUN --set budget.proposals=50 --set budget.evaluations=150 \
   --set budget.cost_usd=5 --set 'budget.cost_bases=["native-reported"]' --json
-asta evolve run RUN --agent claude --mode message --profile cooperative --billing subscription --json
+asta evolve run RUN --proposer headless --agent opencode --model PROVIDER/MODEL \
+  --mode message --profile cooperative --billing subscription --json
 ```
 
 `run` refuses a Headless proposer without `budget.cost_usd` (raise it with
@@ -24,22 +31,25 @@ Before the first call, `run` prints the agent, resolved model and limits on
 stderr; confirm them. If `status` warns that cost is reported under an uncounted
 basis, the threshold cannot stop on it: stop and fix `budget.cost_bases`.
 
-The Claude example uses `none` with a supported Claude Code version. OpenCode
+Choose the model explicitly and review authorization before running the example. Optional Claude runs use `none`
+with a supported Claude Code version; they are not required for initial readiness. OpenCode
 message/cooperative is read-only but permits host-wide reads; message/contained
 uses Headless Docker and read-only. Files/contained uses full tools in the packet
 container. Files/cooperative requires the operator's explicit `--trust-local`.
 Contained preflight requires a reachable Docker daemon. Never change to
 cooperative automatically if that fails. A command proposer runs cooperatively
-unless the operator wraps its command in their own container. With the fork, an
-operator may wrap a cooperative agent with `HEADLESS_AGENT_BIN=/path/to/wrapper`
-(for example bubblewrap); it is not containment evidence for the contained profile.
+unless the operator wraps its command in their own container. An operator may use `HEADLESS_EXEC_WRAPPER`
+for local containment (a command prefix), or `OPENCODE_CLI_BIN` for binary replacement. Obsolete
+`HEADLESS_AGENT_BIN` fails; these APIs are distinct. Read-only is not tool-free, and inline policies can be
+overridden by higher-precedence configuration. A local wrapper is not contained-profile acceptance evidence.
 
 Contained agents receive staged authentication files, not your entire settings
 directory or OpenCode database. A DB-backed host login (OpenCode v2) is not
-portable to a container; arrange a container login or API-key variables first. A
+portable to a container; pinned upstream does not seed `auth.json`, so arrange supported API-key variables first. A
 Podman Docker-compatible service/client can provide the Docker interface, but check
 both the client and the agent version inside its image. An image with old OpenCode
-is not evidence for current OpenCode acceptance.
+is not evidence for current OpenCode acceptance. Set `proposer.docker_image` to a full digest-pinned image to
+probe its actual native version (never the host version); an unspecified default image is recorded as unverified.
 
 Claude/Codex subscription prevents paid fallback; `auto`/`api` require explicit
 consent. The runner renews leases, counts physical attempts before launching,

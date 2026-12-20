@@ -71,7 +71,7 @@ def test_allowed_combinations_and_their_flags(combination, expected, tmp_path, f
     # combination is one Headless accepts.
     record = headless.preflight(plan, workspace(tmp_path), binary=str(FAKE))
     assert record["effective"]["agent"] == agent
-    assert record["headless_version"] == "0.7.0"
+    assert record["headless_version"] == "0.8.0"
 
 
 @pytest.mark.parametrize("agent", sorted(headless.CAPABILITIES))
@@ -293,44 +293,43 @@ def test_contained_cli_attempt_names_its_container(tmp_path, fake, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "version,features,refused",
+    "version,release,refused",
     [
-        ("2.4.4", "", True),
-        ("2.4.4", "opencode-v2", False),
-        ("1.14.25", "", False),
+        ("2.4.4", True, True),
+        ("2.4.4", False, False),
+        ("1.14.25", False, False),
     ],
 )
-def test_opencode_v2_needs_the_fork(
-    version, features, refused, tmp_path, fake, monkeypatch
+def test_opencode_requires_main_contract_not_fork_markers(
+    version, release, refused, tmp_path, fake, monkeypatch
 ):
     monkeypatch.setenv("FAKE_HEADLESS_OPENCODE_VERSION", version)
-    monkeypatch.setenv("FAKE_HEADLESS_FEATURES", features)
+    if release:
+        monkeypatch.setenv("FAKE_HEADLESS_RELEASE", "1")
     plan = invocation("opencode")
     if refused:
         with pytest.raises(EvolveError) as error:
             headless.preflight(plan, workspace(tmp_path), binary=str(FAKE))
         assert error.value.code == 7
-        assert "headless_lacks_opencode_v2_support" in error.value.reason
+        assert "headless_opencode_contract_missing" in error.value.reason
     else:
         record = headless.preflight(plan, workspace(tmp_path), binary=str(FAKE))
-        assert record["features"] == sorted(filter(None, features.split(",")))
+        assert record["features"] == []
+        assert record["contract"]["name"] == headless.OPENCODE_CONTRACT
 
 
-def test_contained_opencode_notes_missing_auth_seeding(tmp_path, fake, monkeypatch):
-    monkeypatch.setenv("FAKE_HEADLESS_FEATURES", "opencode-v2")
+def test_contained_opencode_does_not_claim_portable_auth_or_host_version(
+    tmp_path, fake, monkeypatch
+):
+    monkeypatch.setenv("FAKE_HEADLESS_OPENCODE_VERSION", "2.4.4")
     record = headless.preflight(
         invocation("opencode", profile="contained"),
         workspace(tmp_path),
         binary=str(FAKE),
     )
     assert any("auth.json" in note for note in record["notes"])
-    monkeypatch.setenv("FAKE_HEADLESS_FEATURES", "opencode-docker-auth-seed")
-    record = headless.preflight(
-        invocation("opencode", profile="contained"),
-        workspace(tmp_path / "2"),
-        binary=str(FAKE),
-    )
-    assert record["notes"] == []
+    assert record["contract"]["native_major"] == 1
+    assert record["contract"]["image_verified"] is False
 
 
 def test_cli_attempt_records_normalized_usage(tmp_path, fake, monkeypatch):
@@ -587,3 +586,152 @@ def test_agents_do_not_inherit_the_harness_session_or_the_users_agent(
     other = workspace(tmp_path / "claude")
     headless.run_cli(invocation("claude"), other, binary=str(FAKE))
     assert "opencode.json" not in fake()[-1]["work_dir_files"]
+
+
+def test_no_tools_environment_keeps_native_binary_and_rejects_recursion(tmp_path):
+    wrapper = tmp_path / "wrapper"
+    native = tmp_path / "native"
+    base = {
+        "OPENCODE_CLI_BIN": str(native),
+        "OPENCODE_BIN": "other",
+        "HEADLESS_EXEC_WRAPPER": "bwrap",
+    }
+    env = headless.no_tools_environment(base, wrapper)
+    assert env["OPENCODE_CLI_BIN"] == str(wrapper)
+    assert env["UNIVERSAL_EVOLVE_OPENCODE_BIN"] == str(native)
+    assert "OPENCODE_BIN" not in env and env["HEADLESS_EXEC_WRAPPER"] == "bwrap"
+    assert base["OPENCODE_CLI_BIN"] == str(native)
+    with pytest.raises(EvolveError, match="recursion"):
+        headless.no_tools_environment({"OPENCODE_CLI_BIN": str(wrapper)}, wrapper)
+
+
+def test_obsolete_binary_override_is_never_silently_ignored():
+    with pytest.raises(EvolveError, match="obsolete_HEADLESS_AGENT_BIN"):
+        headless.environment(
+            invocation("opencode"), {"HEADLESS_AGENT_BIN": "/old/wrapper"}
+        )
+
+
+@pytest.mark.parametrize("protocol", [True, 1.0, 2, None])
+def test_protocol_versions_require_exact_integers(protocol):
+    from subprocess import CompletedProcess
+
+    result = CompletedProcess(
+        [],
+        0,
+        json.dumps(
+            {
+                "type": "result",
+                "command": "check",
+                "protocolVersion": protocol,
+                "exitCode": 0,
+                "data": {},
+            }
+        ),
+        "",
+    )
+    with pytest.raises(EvolveError, match="protocol_mismatch"):
+        headless._sdk_data(result, "check")
+
+
+@pytest.mark.parametrize(
+    "key,bad",
+    [
+        ("policies", []),
+        ("permissions", []),
+        (
+            "policies",
+            [
+                {"action": "tool.use", "resource": "*", "effect": "deny"},
+                {"action": "tool.use", "resource": "shell:*", "effect": "allow"},
+            ],
+        ),
+    ],
+)
+def test_v2_contract_refuses_missing_or_weakened_policy(key, bad):
+    import shlex
+
+    config = {
+        "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
+        "policies": [{"action": "tool.use", "resource": "*", "effect": "deny"}],
+        key: bad,
+    }
+    command = shlex.join(
+        [
+            "OPENCODE_CONFIG_CONTENT=" + json.dumps(config),
+            "opencode",
+            "run",
+            "--standalone",
+            "--title",
+            "headless",
+            "--archived",
+        ]
+    )
+    with pytest.raises(EvolveError, match="contract_missing"):
+        headless._opencode_contract(
+            invocation("opencode"),
+            {"opencodeVersion": 2, "command": command},
+            {"version": "2.4.4"},
+            {},
+        )
+
+
+@pytest.mark.parametrize("effort", headless.EFFORTS)
+def test_efforts_validate_in_base_tiers_and_models(effort):
+    from universal_evolve import schemas
+
+    schemas.validate(
+        "proposer-config",
+        {
+            "schema": "universal-evolve/proposer-config/1",
+            "kind": "headless",
+            "effort": effort,
+            "models": [{"model": "m", "effort": effort}],
+            "tiers": [{"name": "cheap", "operators": ["diff"], "effort": effort}],
+        },
+    )
+    assert headless.plan({"agent": "opencode", "effort": effort}).effort == effort
+
+
+def test_image_requires_containment_and_digest():
+    with pytest.raises(EvolveError, match="requires_contained"):
+        headless.plan({"docker_image": "image:latest"})
+    with pytest.raises(EvolveError, match="pinned_by_digest"):
+        headless.plan({"profile": "contained", "docker_image": "image:latest"})
+
+
+def test_proposer_configuration_fences_image_changes_without_changing_old_digests():
+    import hashlib
+
+    from universal_evolve import techniques
+    from universal_evolve.formats import dumps
+
+    base = {"kind": "headless", "agent": "opencode", "profile": "contained"}
+    old = {key: base.get(key) for key in (*techniques.BASE_KEYS, "models", "tiers")}
+    assert (
+        techniques.configuration(base)
+        == hashlib.sha256(dumps(old).encode()).hexdigest()[:16]
+    )
+    assert techniques.configuration(
+        {**base, "docker_image": "a"}
+    ) != techniques.configuration({**base, "docker_image": "b"})
+
+
+def test_timed_out_image_probe_removes_only_its_own_container(monkeypatch):
+    from subprocess import CompletedProcess
+
+    calls = []
+
+    def call(binary, args, env, timeout=60):
+        calls.append(args)
+        if args[0] == "run":
+            raise EvolveError("headless_timed_out", 7)
+        return CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(headless, "_call", call)
+    with pytest.raises(EvolveError, match="timed_out"):
+        headless._image_version("probe@sha256:" + "f" * 64, {"PATH": "test-probe"})
+    started, cleanup = calls
+    name = next(arg.split("=", 1)[1] for arg in started if arg.startswith("--name="))
+    assert name.startswith("ue-version-probe-")
+    assert cleanup == ["rm", "-f", name]

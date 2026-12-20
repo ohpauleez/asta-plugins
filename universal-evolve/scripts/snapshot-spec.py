@@ -1,4 +1,4 @@
-"""Build the standalone normative spec from the plan, without edits.
+"""Build the standalone normative spec; rebase reference links, not contract text.
 
 Runtime code never depends on the plan or this generator. --check fails when
 docs/spec.md no longer matches the plan, so revise the plan, then regenerate.
@@ -6,6 +6,7 @@ docs/spec.md no longer matches the plan, so revise the plan, then regenerate.
 
 import argparse
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -24,15 +25,30 @@ def main():
     revision = re.search(r"revision (\d+)", text)[1]
     start = text.index("## 4. Open formats (normative)")
     end = text.index("## 11. CLI surface")
+    pins = json.loads((ROOT / "src/universal_evolve/reference-pins.json").read_text())
+
+    def reference_link(match):
+        directory, path = match.groups()
+        pin = pins["openevolve" if directory == "openevolve" else "shinkaevolve"]
+        repository = pin["repository"].removesuffix(".git")
+        kind = "tree" if not path or path.endswith("/") else "blob"
+        return f"]({repository}/{kind}/{pin['revision']}/{path})"
+
+    sections = re.sub(
+        r"\]\(references/(openevolve|ShinkaEvolve)/(.*?)\)",
+        reference_link,
+        text[start:end].rstrip(),
+    )
     spec = (
         "# universal-evolve: normative specification\n\n"
-        f"Generated from revision {revision} of the implementation plan, sections 4–10, verbatim.\n"
+        f"Generated from revision {revision} of the implementation plan, sections 4–10.\n"
+        "Contract text is verbatim; repository-relative reference links resolve to the supported immutable pins.\n"
         f"Source SHA-256: `{hashlib.sha256(content).hexdigest()}`.\n\n"
         "**This specification is the target contract, not a claim that every\n"
         "capability or evidence obligation has been implemented.** See\n"
         "[evidence.md](evidence.md) for the current milestone, known defects and\n"
         "release blockers. Section references (§2, §15, Appendix E) point into the plan.\n\n"
-        + text[start:end].rstrip()
+        + sections
         + "\n"
     )
     destination = ROOT / "docs/spec.md"

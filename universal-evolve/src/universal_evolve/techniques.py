@@ -146,6 +146,9 @@ def promotion(state, candidate_id, stage, score, config):
 def configuration(proposer):
     """A digest of the proposer settings that leased packets were issued under."""
     settings = {key: proposer.get(key) for key in (*BASE_KEYS, "models", "tiers")}
+    # Keep old digests stable for configurations without the new image setting.
+    if proposer.get("docker_image"):
+        settings["docker_image"] = proposer["docker_image"]
     return hashlib.sha256(dumps(settings).encode()).hexdigest()[:16]
 
 

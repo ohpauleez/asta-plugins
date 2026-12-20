@@ -305,22 +305,26 @@ def preflight(config: dict):
     return selected
 
 
-def _limited(limits: dict, *, workload=True):
-    def apply():
-        if workload:
-            cpu = limits["cpu_seconds"]
-            # SIGXCPU at the soft limit, SIGKILL only 5 s later: a CPU timeout
-            # is then distinguishable from a kill for memory.
-            resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 5))
-            if limits["memory_mb"]:
-                resource.setrlimit(
-                    resource.RLIMIT_AS, (limits["memory_mb"] * 1024**2,) * 2
-                )
-            resource.setrlimit(resource.RLIMIT_FSIZE, (limits["file_bytes"],) * 2)
-        resource.setrlimit(resource.RLIMIT_NOFILE, (limits["open_files"],) * 2)
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-
-    return apply
+# Python preexec_fn is unsafe when the runner launches evaluators from threads:
+# a child can inherit an interpreter/library lock and deadlock before Popen even
+# returns, so its process cannot be registered and its claim cannot heartbeat.
+# Apply exactly the same limits in a fresh, single-threaded trusted interpreter,
+# after registration and before exec of any evaluator/candidate/container client.
+LAUNCH_GATE = """
+import json, os, resource, sys
+if os.read(0, 1) != b'!':
+    sys.exit(0)
+limits = json.loads(sys.argv[1])
+if sys.argv[2] == '1':
+    cpu = limits['cpu_seconds']
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 5))
+    if limits['memory_mb']:
+        resource.setrlimit(resource.RLIMIT_AS, (limits['memory_mb'] * 1024**2,) * 2)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (limits['file_bytes'],) * 2)
+resource.setrlimit(resource.RLIMIT_NOFILE, (limits['open_files'],) * 2)
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+os.execvpe(sys.argv[3], sys.argv[3:], os.environ)
+"""
 
 
 def kill_process(
@@ -380,13 +384,19 @@ def process(
     before = _cpu_seconds(resource.getrusage(resource.RUSAGE_CHILDREN))
     # The trusted wrapper waits for registration. EOF on a parent crash means
     # no evaluator code runs in the Popen -> process-record publication gap.
-    gate = "import os,sys; token=os.read(0,1); sys.exit(0) if token != b'!' else None; os.execvpe(sys.argv[1],sys.argv[1:],os.environ)"
     child = subprocess.Popen(
-        [sys.executable, "-I", "-c", gate, *command],
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            LAUNCH_GATE,
+            dumps(limits),
+            "1" if container is None else "0",
+            *command,
+        ],
         cwd=scratch,
         env=env,
         start_new_session=True,
-        preexec_fn=_limited(limits, workload=container is None),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
