@@ -2,7 +2,7 @@
 
 Generated from revision 8 of the implementation plan, sections 4–10.
 Contract text is verbatim; repository-relative reference links resolve to the supported immutable pins.
-Source SHA-256: `84b35476932e71d2d2bb930b32924af2dd98d1cf437dd0b570276a786ae050c3`.
+Source SHA-256: `07d7f6794a97dc11aeda67c4ed381c54bae6ced0ac323f60fd4a2cec2bed166e`.
 
 **This specification is the target contract, not a claim that every
 capability or evidence obligation has been implemented.** See

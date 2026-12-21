@@ -68,9 +68,25 @@ startup routing/binary fix and fresh tests pass. Short resource probes pass at 1
 cell/evaluator sustained limits remain distinct. No model job is running. See
 [pre-study readiness](universal-evolve/docs/pre-study-readiness.md); a separate additional $20 covers diagnostics,
 not the study or held-out finals.
-The registered 192-cell Sol/95-cell Luna feature study, its decisions and locked finals remain unrun. Phase 4
-research workflow/routing acceptance, independent model review, containment/long-harness gates, hosted CI and the
-repository/release split remain open. Phase 5 is a deferred extension backlog, not all a v0.1.0 prerequisite.
+The registered 192-cell Sol/95-cell Luna feature study, its decisions and locked finals remain unrun as of 2026-12-20.
+
+**Feature-default study execution and follow-up (2026-12-21).** The pre-registered 192-cell Sol campaign (`design.json`,
+full-fit-v2/thread-pinned development tasks, no held-out calls) ran under an explicit $175 cap (8 h 20 m at 6 cells,
+$136.09 observed cost, 0 unknown usage; the 95-cell Luna context campaign was skipped to stay within the 8–10 h
+window). All 185/192 completed cells have complete budgets and histories, including all 24 `v0`, 42 `cfg-*`, 18 `mo-*`,
+and 33 OpenEvolve/Shinka cells. Seven `diverse-seeds` cells timed out at 900.1 s during `start` (`strip-packing-75`
+`ff-16` and `prompt-classification-12` `ff-09, 10, 12, 13, 14, 15`) due to hardcoded `STEP_SECONDS = 900`. Formal
+`benchmark decide` verdicts keep `pareto-selection` off, `front-inspirations` on, and `map-elites-cells` not
+recommended; the remaining 12 features return `insufficient_evidence` solely from the seven `start` timeouts, and
+exploratory partial OLS across all five adoption tasks shows no individual feature passing the adoption bar. All v0
+defaults remain unchanged pending operator review. Two engineering fixes from the run are now implemented and tested:
+`start_timeout_seconds` derives `start`'s step timeout from the seed/evaluation plan up to `timeout_seconds`, and
+`_valid_proposal` counts validly-screened `not_promoted` candidates in `valid_rate` without ranking them. Because the
+single-replicate all-on arm (`ff-16`) ranked high in π while spending 1.24×–2.29× more cost, a **45-cell exploratory
+combined-bundle follow-up** (`v0` 10p vs `v0-compute-matched` 13p vs `bundle-all` 10p × 5 adoption tasks × 3
+replicates, ~2 h, ~$30, not yet authorized) is recorded in §17.6 and Appendix H. Locked finals, Phase 4 research
+workflows/routing, independent model review, containment/long-harness gates, hosted CI and the repository/release split
+remain open. Phase 5 is a deferred extension backlog, not all a v0.1.0 prerequisite.
 See [current checklist and estimates](universal-evolve/docs/project-status.md),
 [live regression](universal-evolve/docs/live-headless-regression.md) and
 [evidence ledger](universal-evolve/docs/evidence.md). Historical review/phase dispositions below retain their dates.
@@ -2798,6 +2814,37 @@ the planner on final calibrated task versions. Full assumptions and snapshot:
 [project-status.md](universal-evolve/docs/project-status.md),
 [planning-2026-12-20.json](universal-evolve/benchmarks/planning-2026-12-20.json).
 
+**Sol campaign execution (2026-12-21).** The 192-cell Sol campaign ran on the confirmed `full-fit-v2`/thread-pinned
+development tasks under an explicit $175 cap (`concurrency = 6`, `max_model_calls = {default: 12, luna: 24}`,
+`timeout_seconds = 5400`, no held-out data): 8 h 20 m wall time, $136.09 observed cost, 0 unknown usage; Luna was
+skipped to stay within the 8–10 h target. 185/192 cells completed with full budgets and histories; 7 `diverse-seeds`
+cells hit `STEP_SECONDS = 900` during `start`. Formal `benchmark decide` verdicts: `pareto-selection` → `stays_off`,
+`front-inspirations-off` → `stays_on`, `map-elites-cells` → `not_recommended`, and the other 12 features
+`insufficient_evidence` due to the 7 `start` timeouts (exploratory partial OLS shows zero individual features passing
+the adoption bar; all v0 defaults remain unchanged). Both surfaced engineering issues (`start_timeout_seconds` scaling
+and `_valid_proposal` counting validly-screened `not_promoted` candidates in `valid_rate`) are fixed with unit tests.
+Records: `.asta/evolve/feature-study-20261220/` (`sol-matrix/matrix.json`, `sol-decisions.json`, `study-summary.json`).
+
+**Planned follow-up: 45-cell exploratory combined-bundle check (not yet authorized).** Because `design.py` fits main
+effects only and `ff-16` (all 8 generic features on, 1 replicate) ranked highest in mean π across the three fully
+completed tasks (`0.822`, beating the 3-replicate `v0` mean on all four tasks it completed, though paired `v0` rep 0
+beat it on 2/4 while `ff-16` used `1.34×–2.26×` the tokens and `1.24×–2.29×` the cost due to `diverse-seeds`), a
+targeted follow-up is planned to separate genuine joint-feature synergy from extra compute:
+
+- **Scope:** **45 cells** = 3 arms × 5 single-objective adoption tasks (`strip-packing-75`, `function-minimization-10d`,
+  `symbolic-regression-extrapolation` `full-fit-v2`, `prompt-classification-12`, `k-module-6x6`) × 3 paired replicates,
+  on `github-copilot/gpt-6.1-sol` (high), development-only (no held-out data).
+- **Arms:**
+  1. `v0`: core v0, 10 logical proposals (baseline).
+  2. `v0-compute-matched`: core v0, 13 logical proposals (matches `diverse-seeds`'s extra seed evaluations and
+     approximate cost so extra compute is not mistaken for synergy).
+  3. `bundle-all`: `ff-16` (all 8 generic features enabled), 10 logical proposals (unblocked on `strip-packing-75` and
+     `prompt-classification-12` by the `start_timeout_seconds` and `_valid_proposal` fixes).
+- **Estimate and governance:** ~2 hours at 6 cells at once, ~$30 estimated observed cost. **Exploratory and not yet
+  authorized:** requires an explicit operator spending cap before dispatch, and with 3 replicates it cannot change
+  defaults on its own (§17.4); if `bundle-all` shows a credible gain over `v0-compute-matched`, a 5-replicate (75-cell)
+  confirmation is required before changing defaults.
+
 ### 17.5 Locked final matrix
 
 - Run after the adoption decisions are frozen.
@@ -3249,3 +3296,12 @@ $1.03 for 23 cells, 1–25 min each):
 | `parsimonious-regression-extrapolation` (hypervolume) | 0.14 | 0.12 | 0.13 |
 
 Luna is weaker on the regression tasks, as expected; Sol sets the band.
+
+**Sol feature-default study & follow-up (2026-12-21, $175 authorized cap; $136.09 observed, 0 unknown usage):**
+
+| Finding | Disposition | Where |
+|---|---|---|
+| Hardcoded `STEP_SECONDS = 900` timed out 7 `diverse-seeds` cells during `start` (`strip-packing-75` `ff-16`; `prompt-classification-12` `ff-09, 10, 12, 13, 14, 15`) even with `timeout_seconds = 5400` | F: `start_timeout_seconds(config, cell_timeout)` derives `start`'s limit from seed count, evaluation plan and auxiliary call bounds, bounded by `timeout_seconds` | `benchmark.py`, `test_benchmark.py` |
+| `promotion` (`evaluate.promote`) lowered `valid_rate` by `-0.329` because validly-screened `not_promoted` candidates were counted as invalid | F: `_valid_proposal` counts validly-screened `not_promoted` candidates in `valid_rate` while leaving ranking (`fitness = None`), `best` and archive unchanged | `benchmark.py`, `test_benchmark.py` |
+| 185/192 Sol cells completed (8 h 20 m); formal verdicts keep `pareto-selection` off, `front-inspirations` on, `map-elites-cells` not recommended; partial OLS shows no individual v1 feature passing adoption; 3-replicate cross-engine comparison (`v0` vs OpenEvolve vs Shinka) completed 100% | N: all v0 defaults remain unchanged; Luna context campaign skipped to stay within 8–10 h | §17.6, `.asta/evolve/feature-study-20261220/` |
+| All-on arm `ff-16` (1 replicate) ranked high in mean π (`0.822`) while spending 1.24×–2.29× cost (`diverse-seeds`); main-effects OLS cannot separate joint synergy from extra compute | N (planned follow-up, unauthorized): 45-cell exploratory bundle check (`v0` 10p vs `v0-compute-matched` 13p vs `bundle-all` 10p × 5 adoption tasks × 3 replicates, ~2 h, ~$30) | §17.6 |

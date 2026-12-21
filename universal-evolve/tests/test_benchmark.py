@@ -1559,3 +1559,180 @@ def test_publish_reclassifies_a_run_stopped_at_its_target(task, tmp_path):
     assert row["status"] == "completed" and "reason" not in row
     assert row["measures"]["stopped_at_target"] and row["measures"]["budget_complete"]
     assert row["reclassified_at_publication"]
+
+
+def test_start_timeout_scales_for_diverse_seeds_and_slow_evaluators(
+    task, tmp_path, monkeypatch
+):
+    from universal_evolve.config import load
+
+    _, base = load(task)
+    # Fast single-seed task keeps the STEP_SECONDS floor under a generous cell cap.
+    assert benchmark.start_timeout_seconds(base, 5400) == benchmark.STEP_SECONDS
+    # Never exceeds an explicit tight cell timeout.
+    assert benchmark.start_timeout_seconds(base, 30) == 30.0
+
+    # Diverse seeds scale start timeout above STEP_SECONDS up to cell_timeout.
+    _, diverse = load(task, ("search.init.diverse_seeds=true",))
+    scaled = benchmark.start_timeout_seconds(diverse, 5400)
+    assert benchmark.STEP_SECONDS < scaled <= 5400.0
+
+    # Slow multi-stage evaluator scales up to cell_timeout even without diverse seeds.
+    _, slow = load(
+        task,
+        (
+            'evaluate.timeout="600s"',
+            'evaluate.stages=["quick","main"]',
+            "evaluate.thresholds={quick=0.0}",
+            "evaluate.repeats=3",
+        ),
+    )
+    assert benchmark.start_timeout_seconds(slow, 5400) == 5400.0
+
+    # Verify benchmark.run passes the scaled timeout to _step for `start`.
+    path = live_manifest(
+        tmp_path,
+        [{"name": "task", "path": str(task)}],
+        [
+            {
+                "name": "diverse",
+                "kind": "native-message",
+                "technique": "diverse-seeds",
+                "set": ["search.init.diverse_seeds=true"],
+            }
+        ],
+        timeout_seconds=5400,
+    )
+    seen = []
+
+    def fake_step(argv, env, timeout, log):
+        seen.append((argv, timeout))
+        raise subprocess.CalledProcessError(1, argv)
+
+    monkeypatch.setattr(benchmark, "_step", fake_step)
+    benchmark.run(path, tmp_path / "matrix")
+    assert len(seen) == 1
+    argv, timeout = seen[0]
+    assert "start" in argv
+    assert timeout > benchmark.STEP_SECONDS
+    assert timeout <= 5400.0
+
+
+def test_valid_rate_counts_validly_screened_not_promoted_candidates(tmp_path):
+    from universal_evolve.formats import dumps as jdumps
+
+    # Direct unit checks for _valid_proposal across every relevant outcome.
+    assert benchmark._valid_proposal({"fitness": 0.5, "outcome": "admitted"})
+    assert benchmark._valid_proposal(
+        {
+            "fitness": None,
+            "outcome": "screened_out",
+            "outcome_reason": "not_promoted",
+            "stages": [{"stage": "quick", "valid": True, "score": 0.8}],
+        }
+    )
+    assert not benchmark._valid_proposal(
+        {
+            "fitness": None,
+            "outcome": "screened_out",
+            "outcome_reason": None,
+            "stages": [{"stage": "quick", "valid": True, "score": 0.2}],
+        }
+    )
+    assert not benchmark._valid_proposal(
+        {
+            "fitness": None,
+            "outcome": "screened_out",
+            "outcome_reason": "not_promoted",
+            "stages": [{"stage": "quick", "valid": False, "score": None}],
+        }
+    )
+    assert not benchmark._valid_proposal(
+        {"fitness": None, "outcome": "invalid", "stages": []}
+    )
+
+    # End-to-end check on a real two-stage task with evaluate.promote:
+    # seed scores 0.5; p1 scores 0.9 (promoted & ranked); p2 scores 0.7 (passes quick
+    # validly, not_promoted because top_k=1 and island best is 0.9); p3 scores -0.5
+    # (fails quick threshold -> screened_out); p4 crashes (-> invalid).
+    task_dir = tmp_path / "promo-task"
+    (task_dir / "seed").mkdir(parents=True)
+    (task_dir / "task.md").write_text("# Promo task\n")
+    (task_dir / "seed/sol.py").write_text(
+        "# EVOLVE-BLOCK-START\nVALUE = 0.5\n# EVOLVE-BLOCK-END\n"
+    )
+    (task_dir / "eval.py").write_text(
+        "import json, os, pathlib, sys\n"
+        "ns = {}\n"
+        "exec(pathlib.Path(sys.argv[1], 'sol.py').read_text(), ns)\n"
+        "v = ns['VALUE']\n"
+        "if v is None:\n"
+        "    out = {'schema': 'universal-evolve/result/1', 'valid': False, 'feedback': 'bad'}\n"
+        "else:\n"
+        "    out = {'schema': 'universal-evolve/result/1', 'valid': True, 'score': float(v), 'feedback': 'ok'}\n"
+        "pathlib.Path(sys.argv[2], 'result.json').write_text(json.dumps(out))\n"
+    )
+    (task_dir / "evolve.toml").write_text(
+        'schema = "universal-evolve/task/1"\n'
+        "[task]\n"
+        'name = "promo-task"\n'
+        'description = "task.md"\n'
+        'objective = "maximize"\n'
+        "[candidate]\n"
+        'kind = "file"\n'
+        'root = "seed"\n'
+        'paths = ["sol.py"]\n'
+        'editable = "evolve-block"\n'
+        'language = "python"\n'
+        "[evaluate]\n"
+        f'command = ["{sys.executable}", "{{task}}/eval.py", "{{candidate}}", "{{out}}"]\n'
+        'inputs = ["eval.py"]\n'
+        'timeout = "10s"\n'
+        'stages = ["quick", "main"]\n'
+        "thresholds = { quick = 0.0 }\n"
+        'promote = { stage = "main", top_k = 1 }\n'
+        "repeats = 1\n"
+        "[search]\n"
+        "islands = 1\n"
+        "[budget]\n"
+        "proposals = 4\n"
+        "evaluations = 40\n"
+    )
+    run_dir = tmp_path / "run"
+    engine.start(task_dir, run_dir, work_root=tmp_path / "work")
+    store = open_run(run_dir)
+    try:
+        for val in ("0.9", "0.7", "-0.5", "None"):
+            pkt = engine.ask(store, mode="message")
+            msg = jdumps(
+                {
+                    "summary": f"set {val}",
+                    "files": [
+                        {
+                            "path": "sol.py",
+                            "content": f"# EVOLVE-BLOCK-START\nVALUE = {val}\n# EVOLVE-BLOCK-END\n",
+                        }
+                    ],
+                }
+            )
+            engine.tell(store, pkt["id"], message=msg.encode())
+        candidates = list(store.read()["candidates"].values())
+    finally:
+        store.close()
+
+    by_id = {c["id"]: c for c in candidates}
+    assert by_id["c-000002"]["fitness"] == 0.9
+    assert by_id["c-000003"]["outcome"] == "screened_out"
+    assert by_id["c-000003"]["outcome_reason"] == "not_promoted"
+    assert by_id["c-000003"]["fitness"] is None
+    assert by_id["c-000004"]["outcome"] == "screened_out"
+    assert by_id["c-000004"]["outcome_reason"] is None
+    assert by_id["c-000005"]["outcome"] == "invalid"
+
+    measured = benchmark.measure(run_dir, proposals=4, reference=1.0)
+    # 2 of 4 proposals are valid (c-000002 ranked + c-000003 not_promoted);
+    # threshold-screened c-000004 and invalid c-000005 remain non-valid.
+    # Only c-000002 ranked/improved best (c-000003 remains unranked).
+    assert measured["valid_rate"] == 0.5
+    assert measured["best_fitness"] == 0.9
+    assert measured["proposals_per_improvement"] == 4.0

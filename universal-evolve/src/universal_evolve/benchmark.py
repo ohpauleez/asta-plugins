@@ -25,10 +25,10 @@ from collections import deque
 from pathlib import Path
 from urllib.request import pathname2url
 
-from . import __version__, evaluation, headless_runtime, selection, slots
+from . import __version__, defaults, evaluation, headless_runtime, selection, slots
 from .config import evaluation_budget, input_files, load, work_root
 from .errors import EvolveError
-from .formats import atomic_write, dumps, loads, timestamp
+from .formats import atomic_write, dumps, duration, loads, timestamp
 from .projector import run_record
 from .proposers import headless
 from .store import empty_state
@@ -632,6 +632,55 @@ def effort(records):
     }
 
 
+def _valid_proposal(candidate):
+    """Whether a proposal produced a valid candidate.
+
+    Ranked candidates completed the ranking stage validly. Candidates skipped
+    solely by ``evaluate.promote`` (``not_promoted``) also passed every earlier
+    stage validly and are not invalid proposals; they remain unranked (no
+    fitness) and never enter ``best`` or the fitness curve.
+    """
+    if candidate.get("fitness") is not None:
+        return True
+    stages = candidate.get("stages") or []
+    return (
+        candidate.get("outcome") == "screened_out"
+        and candidate.get("outcome_reason") == "not_promoted"
+        and bool(stages)
+        and all(s.get("valid") is True for s in stages)
+    )
+
+
+def start_timeout_seconds(config: dict, cell_timeout: float) -> float:
+    """Timeout for ``universal-evolve start`` inside a benchmark cell.
+
+    ``start`` evaluates every seed (and, with ``search.init.diverse_seeds``,
+    generates and evaluates extra seeds via auxiliary Headless calls). Keeps
+    the ``STEP_SECONDS`` floor for fast tasks while scaling up to
+    ``cell_timeout`` when seed generation/evaluation needs more time.
+    """
+    init = config["search"].get("init", {})
+    diverse = init.get("count", 3) if init.get("diverse_seeds") else 0
+    seeds = 1 + len(config["candidate"]["seeds"]) + diverse
+    eval_spec = config["evaluate"]
+    per_launch = duration(eval_spec["timeout"])
+    if "score" in eval_spec:
+        per_launch += duration(eval_spec["score_timeout"])
+    launches_per_seed = (
+        len(eval_spec["stages"])
+        * eval_spec["repeats"]
+        * (eval_spec["infra_retries"] + 1)
+    )
+    seed_seconds = seeds * per_launch * launches_per_seed
+    proposer_call = (
+        duration(config["proposer"]["timeout"])
+        + defaults.KILL_MARGIN_SECONDS
+        + defaults.PREFLIGHT_CALL_SECONDS * defaults.PREFLIGHT_CALLS
+    )
+    derived = seed_seconds + diverse * proposer_call + 120
+    return min(float(cell_timeout), max(float(STEP_SECONDS), float(derived)))
+
+
 def measure(path, proposals, reference=None):
     state, seq = read_state(path)
     status = run_record(state, seq)
@@ -661,9 +710,10 @@ def measure(path, proposals, reference=None):
     for packet in packets:
         candidate = state["candidates"].get(packet.get("candidate"), {})
         duplicates += bool(candidate.get("functional_duplicate_of"))
+        if _valid_proposal(candidate):
+            valid += 1
         fitness = candidate.get("fitness")
         if fitness is not None:
-            valid += 1
             if incumbent is None or fitness > incumbent:
                 improvements += 1
                 incumbent = fitness
@@ -1989,7 +2039,9 @@ def _run(manifest_path, directory, *, allow_final=False):
                             *flags,
                         ],
                         environment,
-                        STEP_SECONDS,
+                        start_timeout_seconds(
+                            config, spec.get("timeout_seconds", 1800)
+                        ),
                         steps,
                     )
                 except subprocess.CalledProcessError as exc:
