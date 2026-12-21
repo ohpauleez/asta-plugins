@@ -131,7 +131,9 @@ def assess(store, *, seal=False, k=None, candidates=(), products=False, front=Fa
     return store.read()["finals"][fid]
 
 
-def fork(store, destination: Path, *, k=1, rng_seed=None):
+def fork(store, destination: Path, *, k=1, rng_seed=None, overrides=()):
+    from . import config as configuration
+
     state = store.read()
     run = state["run"]
     selected = selection.ranked(state["candidates"].values())[:k]
@@ -146,11 +148,19 @@ def fork(store, destination: Path, *, k=1, rng_seed=None):
     config = deepcopy(run["config"])
     config.pop("engine")
     config["schema"] = "universal-evolve/task/1"
+    if overrides:
+        effective = configuration.apply_overrides(config, tuple(overrides))
+        for field in ("root", "seeds"):
+            if effective.get("candidate", {}).get(field) != config["candidate"].get(
+                field
+            ):
+                raise EvolveError(f"fork_cannot_override: candidate.{field}")
     return engine.start(
         Path(run["task_dir"]),
         destination,
         rng_seed=run["rng_seed"] + 1 if rng_seed is None else rng_seed,
         work_root=Path(run["work_root"]),
+        overrides=tuple(overrides),
         final_exposed=sorted(exposed),
         seed_files=[engine.candidate_files(store, c["id"]) for c in selected],
         raw_config=config,

@@ -9,5 +9,6 @@ not a random reshuffle of development data.
 Record the published baseline law with a citation, parameter bounds and data
 generation/split seeds. Validate a constant predictor and a hard-coded training
 lookup trap. A low development error alone does not establish a physical law.
-Cross-tool data discovery and theorizer explanation workflows are a later phase;
-do not claim they were performed by scaffolding this task.
+For the full cross-tool chain (literature baseline, data analysis/AutoDiscovery,
+disjoint held-out evaluation, and local Theorizer explanation), follow the
+`model-discovery` workflow in asta-evolve:evolve-inspect.

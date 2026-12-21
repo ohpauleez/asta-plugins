@@ -1,7 +1,7 @@
 ---
 name: evolve
 description: Run an evaluator-owned evolutionary search for better programs, algorithms or prompts. Use for "run evolution", "improve this scored algorithm", "AlphaEvolve-style search", or "continue this evolve run" after a task has been validated.
-allowed-tools: Bash(asta evolve *) Bash(headless *) Read Write(.asta/evolve/**) Write(~/.asta/evolve/**) Skill(asta-tools:find-literature)
+allowed-tools: Bash(asta evolve *) Bash(asta documents *) Bash(headless *) Read Write(.asta/evolve/**) Write(~/.asta/evolve/**) Skill(asta-tools:find-literature) Skill(asta-evolve:evolve-setup) Skill(asta-evolve:evolve-inspect)
 ---
 
 # Run evolutionary search
@@ -19,6 +19,7 @@ billing, proposals/evaluations/wall/cost limits, research trigger) and ask once.
 - Unattended or larger: [Headless](workflows/headless.md).
 - Proven-engine baseline: [OpenEvolve export](workflows/export-openevolve.md).
 - Shinka baseline: [ShinkaEvolve export](workflows/export-shinkaevolve.md).
+- Literature seeding & stagnation research: [literature in the loop](workflows/literature-in-the-loop.md).
 
 Multi-objective tasks declare 2–4 objectives with directions, bounds and an engine
 combination (weighted, chebyshev, or lexicographic). Scalar selection is the
@@ -47,12 +48,15 @@ If most packets end `error`, `timeout` or `parse_failed`, stop and diagnose rath
 than burn the remaining budget. Do not hide failed proposals or retry a parse
 failure; physical call failures have their own bounded retry policy.
 
-When `research_due` is true, make a targeted public-development question for
-asta-tools:find-literature. Add a short cited note via `note add` and any concrete
-method via `inject`; both are recorded, and injection consumes proposal budget
-and is engine-scored. Do not claim research caused an improvement without a
-controlled comparison. The extended research workflows/assistant routing are
-not part of this phase.
+When `research_due` is true (or stagnation reaches the run's research trigger),
+follow [literature in the loop](workflows/literature-in-the-loop.md): run a
+targeted public-development query with asta-tools:find-literature, add a short
+cited note via `note add`, and inject any concrete method via `inject` (which
+consumes proposal budget and is engine-scored). Do not claim research caused an
+improvement without a controlled comparison. For end-to-end research chains
+(`model-discovery`, `falsify`, `reproduce-published`, `certify-claim`,
+`explain-with-theorizer`, `lineage-analysis`, `replicate`), hand off to
+asta-evolve:evolve-inspect.
 
 Never run a `heldout` final during search; never put held-out material or anything
 derived from it into a note, context or injected candidate. `verify` is allowed

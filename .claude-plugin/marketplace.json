@@ -75,7 +75,8 @@
       ],
       "strict": false,
       "dependencies": [
-        "asta-tools"
+        "asta-tools",
+        "asta-evolve"
       ]
     },
     {

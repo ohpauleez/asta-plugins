@@ -99,7 +99,7 @@ def run_record(state: dict, seq: int):
                 bool(c.get("functional_duplicate_of")) for c in candidates
             ),
             "valid": sum(c.get("fitness") is not None for c in candidates),
-            "improved_best": sum(c.get("improved_best", False) for c in candidates),
+            "improved_best": sum(bool(c.get("improved_best")) for c in candidates),
             "proposer_attempts": None
             if external_proposals
             else sum(p.get("attempts", 0) for p in packets)

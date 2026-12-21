@@ -1,4 +1,5 @@
 import json
+import shutil
 from copy import deepcopy
 from pathlib import Path
 
@@ -346,3 +347,480 @@ def test_input_pattern_and_unknown_key_rejected(task, tmp_path):
     atomic_write(task / "evolve.toml", toml_dump(config))
     with pytest.raises(EvolveError):
         load(task)
+
+
+def test_fork_set_overrides_final_and_preserves_exposure(task, started, tmp_path):
+    from click.testing import CliRunner
+
+    from universal_evolve.cli import cli
+    from universal_evolve.recovery import open_run
+
+    engine.stop(started)
+    finalize.assess(started, seal=True)
+    orig_final = Path(started.read()["run"]["config"]["final"]["dir"])
+    if not orig_final.is_absolute():
+        orig_final = task / orig_final
+    new_final = tmp_path / "final-v2"
+    shutil.copytree(orig_final, new_final)
+    fork_dir = tmp_path / "fork-v2"
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        [
+            "fork",
+            str(started.path),
+            "--run",
+            str(fork_dir),
+            "--rng-seed",
+            "42",
+            "--set",
+            f'final.dir="{new_final}"',
+            "--set",
+            'final.dataset_version="synthetic-extrapolation-v2"',
+            "--set",
+            "budget.proposals=7",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    forked = open_run(fork_dir)
+    try:
+        run = forked.read()["run"]
+        assert run["final_exposed"] == ["synthetic-extrapolation-v1"]
+        assert run["rng_seed"] == 42
+        assert run["config"]["final"]["dir"] == str(new_final)
+        assert run["config"]["final"]["dataset_version"] == "synthetic-extrapolation-v2"
+        assert run["config"]["budget"]["proposals"] == 7
+        engine.stop(forked)
+        final_attempt = finalize.assess(forked, seal=True)
+        assert final_attempt["dataset_version"] == "synthetic-extrapolation-v2"
+        assert final_attempt["launches_used"] == 1
+    finally:
+        forked.close()
+    bad = runner.invoke(
+        cli,
+        [
+            "fork",
+            str(started.path),
+            "--run",
+            str(tmp_path / "fork-bad"),
+            "--set",
+            "budget.unknown_key=1",
+        ],
+    )
+    assert bad.exit_code == 3
+
+
+def test_repeated_sampling_baseline_toml_overrides(task):
+    from universal_evolve.config import load
+
+    _, config = load(
+        task,
+        (
+            "search.operators={rewrite = 1}",
+            "search.islands=1",
+            "search.island_capacity=1",
+        ),
+    )
+    assert config["search"]["operators"] == {"rewrite": 1}
+    assert config["search"]["islands"] == 1
+    assert config["search"]["island_capacity"] == 1
+
+
+def test_fork_rejects_incompatible_candidate_overrides_before_publication(
+    started, tmp_path
+):
+    from click.testing import CliRunner
+
+    from universal_evolve.cli import cli
+
+    runner = CliRunner()
+    for override in (
+        'candidate.paths=["renamed.py"]',
+        'candidate.root="other"',
+        'candidate.seeds=["extra"]',
+        'candidate={kind="file",root="does-not-exist",paths=["solution.py"],language="python"}',
+        'candidate={kind="file",root="seed",seeds=["extra"],paths=["solution.py"],language="python"}',
+    ):
+        dest = tmp_path / f"bad-{abs(hash(override))}"
+        result = runner.invoke(
+            cli,
+            ["fork", str(started.path), "--run", str(dest), "--set", override],
+        )
+        assert result.exit_code == 3, result.output
+        assert not dest.exists(), f"destination leaked for {override}"
+
+
+def test_manual_research_step_enforces_once_per_episode_and_rearms_after_improvement(
+    task, tmp_path
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from click.testing import CliRunner
+
+    from universal_evolve.cli import cli
+    from universal_evolve.recovery import open_run
+
+    run_dir = tmp_path / "run-research"
+    engine.start(
+        task,
+        run_dir,
+        work_root=tmp_path / "work",
+        overrides=("search.research={after = 1, max_steps = 2}",),
+    )
+    store = open_run(run_dir)
+    try:
+        # Episode 0: one non-improving proposal reaches stagnation=1 -> research_due=True.
+        packet = engine.ask(store, mode="message")
+        engine.tell(store, packet["id"], message=b"not valid code at all")
+        before = engine.status(store)
+        assert before["stagnation"] == 1
+        assert before["research_due"] is True
+        assert before["funnel"]["research_steps"] == 0
+
+        note_file = tmp_path / "lit-note.md"
+        note_file.write_text("# Literature findings\nCited method.\n")
+        usage_file = tmp_path / "usage.json"
+        usage_file.write_text(
+            json.dumps(
+                {
+                    "schema": "universal-evolve/usage/1",
+                    "usage_status": "not_applicable",
+                }
+            )
+        )
+        runner = CliRunner()
+        res = runner.invoke(
+            cli,
+            [
+                "note",
+                "add",
+                str(run_dir),
+                str(note_file),
+                "--author",
+                "research",
+                "--usage",
+                str(usage_file),
+                "--research-step",
+            ],
+        )
+        assert res.exit_code == 0, res.output
+        after = engine.status(store)
+        assert after["research_due"] is False
+        assert after["funnel"]["research_steps"] == 1
+        assert after["funnel"]["research_notes"] == 1
+        assert replay(store.events())["run"]["research"] == {"steps": 1, "episode": 0}
+
+        # Second acknowledgement in the SAME episode is refused even with max_steps=2.
+        dup = runner.invoke(
+            cli,
+            [
+                "note",
+                "add",
+                str(run_dir),
+                str(note_file),
+                "--author",
+                "research",
+                "--research-step",
+            ],
+        )
+        assert dup.exit_code == 4
+        assert engine.status(store)["funnel"]["research_steps"] == 1
+
+        # An improvement resets stagnation to episode 1; another stagnation re-arms research_due.
+        improve(store)
+        p_stag = engine.ask(store, mode="message")
+        engine.tell(store, p_stag["id"], message=b"still not valid code")
+        ep1 = engine.status(store)
+        assert ep1["research_due"] is True
+        assert ep1["funnel"]["research_steps"] == 1
+
+        # Concurrent acknowledgements in episode 1: exactly one succeeds.
+        def try_ack():
+            s = open_run(run_dir)
+            try:
+                engine.note_add(s, note_file, author="research", research_step=True)
+                return "ok"
+            except EvolveError as exc:
+                return exc.reason
+            finally:
+                s.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = sorted(
+                f.result() for f in [pool.submit(try_ack) for _ in range(2)]
+            )
+        assert outcomes == ["ok", "research_step_already_recorded"]
+        after_ep1 = engine.status(store)
+        assert after_ep1["research_due"] is False
+        assert after_ep1["funnel"]["research_steps"] == 2
+        assert replay(store.events())["run"]["research"] == {"steps": 2, "episode": 1}
+
+        # After episode 2, max_steps=2 is exhausted -> research_step_limit (exit 4).
+        p_imp2 = engine.ask(store, mode="message")
+        engine.tell(
+            store,
+            p_imp2["id"],
+            message=message(
+                "# EVOLVE-BLOCK-START\n"
+                "def transform(values):\n"
+                "    return [x * x for x in values]\n"
+                "# EVOLVE-BLOCK-END\n"
+            ),
+        )
+        third = runner.invoke(
+            cli,
+            [
+                "note",
+                "add",
+                str(run_dir),
+                str(note_file),
+                "--author",
+                "research",
+                "--research-step",
+            ],
+        )
+        assert third.exit_code == 4
+    finally:
+        store.close()
+
+
+def test_falsify_inclusive_target_boundary_vs_positive_margin(tmp_path):
+    from universal_evolve.recovery import open_run
+
+    task_dir = tmp_path / "falsify-task"
+    (task_dir / "seed").mkdir(parents=True)
+    (task_dir / "seed" / "cand.py").write_text(
+        "# EVOLVE-BLOCK-START\nVALUE = 0.0\n# EVOLVE-BLOCK-END\n"
+    )
+    (task_dir / "eval.py").write_text(
+        "import json, os, pathlib\n"
+        "ns = {}\n"
+        "exec((pathlib.Path(os.environ['EVOLVE_CANDIDATE']) / 'cand.py').read_text(), ns)\n"
+        "val = float(ns['VALUE'])\n"
+        "(pathlib.Path(os.environ['EVOLVE_OUT']) / 'result.json').write_text(\n"
+        "    json.dumps({'schema': 'universal-evolve/result/1', 'valid': True, 'score': val})\n"
+        ")\n"
+    )
+    (task_dir / "task.md").write_text("Find VALUE >= target.\n")
+    (task_dir / "evolve.toml").write_text(
+        'schema = "universal-evolve/task/1"\n'
+        "[task]\n"
+        'name = "falsify-boundary"\n'
+        'description = "task.md"\n'
+        'objective = "maximize"\n'
+        "target = 1e-9\n"
+        "[candidate]\n"
+        'kind = "file"\n'
+        'root = "seed"\n'
+        'paths = ["cand.py"]\n'
+        'language = "python"\n'
+        "[evaluate]\n"
+        'command = ["python3", "-I", "{task}/eval.py"]\n'
+        'inputs = ["eval.py"]\n'
+        'timeout = "10s"\n'
+        "[budget]\n"
+        "proposals = 5\n"
+        "evaluations = 10\n"
+    )
+    # With target = 1e-9, a zero-boundary seed stays active and searchable.
+    run_margin = tmp_path / "run-margin"
+    engine.start(task_dir, run_margin, work_root=tmp_path / "work")
+    store = open_run(run_margin)
+    try:
+        assert store.read()["run"]["status"] == "active"
+        # Negative score and positive-below-eps score both keep searching.
+        p1 = engine.ask(store, mode="message")
+        engine.tell(
+            store,
+            p1["id"],
+            message=b"```python\n# EVOLVE-BLOCK-START\nVALUE = -1.0\n# EVOLVE-BLOCK-END\n```\n",
+        )
+        assert store.read()["run"]["status"] == "active"
+        p_small = engine.ask(store, mode="message")
+        engine.tell(
+            store,
+            p_small["id"],
+            message=b"```python\n# EVOLVE-BLOCK-START\nVALUE = 1e-12\n# EVOLVE-BLOCK-END\n```\n",
+        )
+        assert store.read()["run"]["status"] == "active"
+        # Positive violation >= target triggers drain/stop with reason 'target'.
+        p2 = engine.ask(store, mode="message")
+        engine.tell(
+            store,
+            p2["id"],
+            message=b"```python\n# EVOLVE-BLOCK-START\nVALUE = 0.01\n# EVOLVE-BLOCK-END\n```\n",
+        )
+        assert store.read()["run"]["status"] == "stopped"
+        assert store.read()["run"]["stop_reason"] == "target"
+    finally:
+        store.close()
+
+    # Confirm inclusive boundary: target = 0 stops immediately on the zero seed.
+    run_zero = tmp_path / "run-zero"
+    engine.start(
+        task_dir, run_zero, work_root=tmp_path / "work", overrides=("task.target=0.0",)
+    )
+    zero_store = open_run(run_zero)
+    try:
+        assert zero_store.read()["run"]["status"] == "stopped"
+        assert zero_store.read()["run"]["stop_reason"] == "target"
+        assert zero_store.read()["run"]["issued"] == 0
+    finally:
+        zero_store.close()
+
+
+def test_packets_export_includes_parse_failed_proposals(started):
+    import csv
+    import io
+
+    from click.testing import CliRunner
+
+    from universal_evolve.cli import cli
+
+    # Proposal 1: valid improvement (creates a candidate).
+    improve(started)
+    # Proposal 2: parse failure (no candidate created).
+    p_fail = engine.ask(started, mode="message")
+    engine.tell(started, p_fail["id"], message=b"unrecognized reply")
+
+    lineage_rows = [r for r in report.lineage(started) if r["origin"] != "seed"]
+    packet_rows = report.packets(started)
+    assert len(lineage_rows) == 1
+    assert len(packet_rows) == 2
+    by_outcome = {r["packet_outcome"]: r for r in packet_rows}
+    assert "parse_failed" in by_outcome
+    assert by_outcome["parse_failed"]["candidate_id"] is None
+
+    runner = CliRunner()
+    res = runner.invoke(
+        cli, ["packets", str(started.path), "--format", "csv", "--spreadsheet-safe"]
+    )
+    assert res.exit_code == 0, res.output
+    parsed = list(csv.DictReader(io.StringIO(res.output)))
+    assert len(parsed) == 2
+    assert {row["packet_outcome"] for row in parsed} >= {"parse_failed"}
+
+
+def test_packets_accounting_preserves_unknown_attempts_partial_tokens_and_cost_bases(
+    started,
+):
+    from universal_evolve.store import usage
+
+    # 1. In-session packet with missing usage: attempts must be None, never 0.
+    p_missing = engine.ask(started, mode="message")
+    engine.tell(
+        started,
+        p_missing["id"],
+        message=b"unparseable",
+        usage_record={
+            "schema": "universal-evolve/usage/1",
+            "usage_status": "missing",
+        },
+    )
+    # 2. Packet with partial token fields (input_tokens set, output_tokens unknown).
+    p_partial = engine.ask(started, mode="message")
+    engine.tell(
+        started,
+        p_partial["id"],
+        message=b"unparseable-2",
+        usage_record={
+            "schema": "universal-evolve/usage/1",
+            "usage_status": "reported",
+            "input_tokens": 100,
+            "output_tokens": None,
+            "cost": 0.01,
+            "cost_basis": "native-reported",
+        },
+    )
+    # 3. Packet with mixed cost bases and complete raw.totalTokens.
+    p_mixed = engine.ask(started, mode="message")
+    engine.tell(
+        started,
+        p_mixed["id"],
+        message=b"unparseable-3",
+        usage_record={
+            "schema": "universal-evolve/usage/1",
+            "usage_status": "reported",
+            "input_tokens": 50,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 20,
+            "reasoning_tokens": 10,
+            "cost": 0.05,
+            "cost_basis": "native-reported",
+            "raw": {"totalTokens": 80},
+        },
+    )
+    with started.tx("test_second_basis") as state:
+        usage(
+            state,
+            [
+                {
+                    "schema": "universal-evolve/usage/1",
+                    "usage_status": "reported",
+                    "input_tokens": 40,
+                    "cache_read_tokens": 0,
+                    "cache_write_tokens": 0,
+                    "output_tokens": 10,
+                    "reasoning_tokens": 5,
+                    "cost": 0.10,
+                    "cost_basis": "api-list-price-estimate",
+                    "raw": {"totalTokens": 55},
+                }
+            ],
+            {"packet": p_mixed["id"]},
+        )
+    # 4. Managed packet with single-basis priced complete usage.
+    p_managed = engine.ask(started, mode="message")
+    with started.tx("test_mark_managed") as state:
+        state["packets"][p_managed["id"]]["managed"] = True
+        state["packets"][p_managed["id"]]["attempts"] = 2
+    engine.tell(
+        started,
+        p_managed["id"],
+        message=b"unparseable-4",
+        usage_record={
+            "schema": "universal-evolve/usage/1",
+            "usage_status": "reported",
+            "input_tokens": 200,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 100,
+            "reasoning_tokens": 0,
+            "cost": 0.02,
+            "cost_basis": "native-reported",
+            "raw": {"totalTokens": 300},
+        },
+    )
+
+    by_id = {row["packet_id"]: row for row in report.packets(started)}
+
+    r_missing = by_id[p_missing["id"]]
+    assert r_missing["attempts"] is None
+    assert r_missing["usage_status"] == "missing"
+    assert r_missing["proposer_tokens"] is None
+    assert r_missing["proposer_cost"] is None
+
+    r_partial = by_id[p_partial["id"]]
+    assert r_partial["attempts"] is None
+    assert r_partial["usage_status"] == "reported"
+    assert r_partial["proposer_tokens"] is None
+    assert r_partial["input_tokens"] == 100
+    assert r_partial["output_tokens"] is None
+    assert r_partial["proposer_cost"] == pytest.approx(0.01)
+    assert r_partial["proposer_cost_basis"] == "native-reported"
+
+    r_mixed = by_id[p_mixed["id"]]
+    assert r_mixed["proposer_tokens"] == 135
+    assert r_mixed["proposer_cost"] is None
+    assert r_mixed["proposer_cost_basis"] is None
+    assert r_mixed["proposer_cost_by_basis"] == {
+        "api-list-price-estimate": pytest.approx(0.10),
+        "native-reported": pytest.approx(0.05),
+    }
+
+    r_managed = by_id[p_managed["id"]]
+    assert r_managed["attempts"] == 2
+    assert r_managed["proposer_tokens"] == 300
+    assert r_managed["proposer_cost"] == pytest.approx(0.02)
+    assert r_managed["proposer_cost_basis"] == "native-reported"

@@ -39,20 +39,21 @@ Skills for developers wishing to contribute to the `asta-tools` or `asta-flows` 
 [universal-evolve](universal-evolve/README.md) is an independent evolutionary search engine for programs,
 algorithms and prompts, in the style of AlphaEvolve. Proposers suggest changes, and only the engine's own
 evaluator runs can score them. It is being developed in this repository. Phase 0 (the evaluator, run state,
-records, templates and example tasks), Phase 1 (OpenEvolve compatibility), and the Phase 2 native loop and Asta
-integration are implemented, with acceptance gates still open. The new **asta-evolve** bundle provides
-`evolve-setup`, `evolve`, and `evolve-inspect`, depending on `asta-tools` and `asta-flows`.
+records, templates and example tasks), Phase 1 (OpenEvolve compatibility), Phase 2 (native loop and Asta
+integration), Phase 3 (Shinka compatibility, multi-objective tasks, v1 techniques, and Sol feature-default study),
+and Phase 4 Workstreams 1–4 (research workflows and assistant routing) are implemented, with live end-to-end and
+release acceptance gates still open. The new **asta-evolve** bundle provides `evolve-setup`, `evolve`, and
+`evolve-inspect`, depending on `asta-tools` and `asta-flows`.
 `asta evolve` uses an installed engine or this checkout's local package; set `ASTA_EVOLVE_SOURCE` for another
 engine checkout. No hosted engine repository/tag is configured yet. Install locally with
 `uv tool install '/absolute/path/to/asta-plugins/universal-evolve[headless]'`.
 The SDK and executable are separate: build the pinned upstream main CLI with
 `python3 universal-evolve/scripts/install-headless.py` (Node.js 22+ and npm required), then expose the printed
 executable as `headless` on PATH or pass it with `--headless`. Released `0.8.0` lacks required OpenCode fixes even
-though main reports the same version. See [the engine installation guide](universal-evolve/docs/headless.md).
+though main reports the same version. See [the engine README](universal-evolve/README.md) and
+[the overall implementation plan](universal-evolve.md).
 Its status and remaining release gates are in
 [universal-evolve/docs/evidence.md](universal-evolve/docs/evidence.md).
-The [current project checklist and calibration/feature-study estimates](universal-evolve/docs/project-status.md)
-separate the completed 52-cell live regression from the still-unrun adoption and locked-final studies.
 
 ## Installation
 
@@ -75,10 +76,10 @@ npx skills add allenai/asta-plugins -g -a opencode
 > /plugin install asta-evolve     # optional, evaluator-owned evolutionary search
 ```
 
-`asta-flows`, `asta-assistant` and `asta-dev` require `asta-tools`. Claude Code
-installs it as a dependency. The default `npx plugins add` and `npx skills add`
-commands install all five groups. `asta-evolve` also requires `asta-flows`. For selective npx installs, include
-`asta-tools` alongside the layer you select.
+`asta-flows`, `asta-assistant`, `asta-dev` and `asta-evolve` require `asta-tools`. Claude Code
+installs dependencies automatically. The default `npx plugins add` and `npx skills add`
+commands install all five groups. `asta-evolve` also requires `asta-flows`, and `asta-assistant`
+also requires `asta-evolve`. For selective npx installs, include `asta-tools` alongside the layer you select.
 
 OpenCode 2.4.4 and newer load the skills natively. Restart OpenCode after
 installing. The plugin hooks are Claude Code/Codex-only: on OpenCode, the

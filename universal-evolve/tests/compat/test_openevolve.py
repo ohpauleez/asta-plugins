@@ -984,3 +984,53 @@ def test_imported_programs_may_name_their_operator(task, tmp_path, monkeypatch):
         }
     finally:
         store.close()
+
+
+def test_imported_packets_reconstruct_ordered_improvements_and_mark_incomplete_unknown(
+    task, tmp_path, monkeypatch
+):
+    from universal_evolve import report
+
+    out = tmp_path / "export"
+    exporter.export(task, out)
+    seed = (task / "seed/solution.py").read_text()
+    # Target is [x*x for x in values]. Seed returns list(values).
+    # child-1: partial improvement; child-2: regression; child-3: exact optimum.
+    children = [
+        seed.replace("list(values)", "[x * x + 0.5 for x in values]"),
+        seed.replace("list(values)", "[0 for _ in values]"),
+        seed.replace("list(values)", "[x * x for x in values]"),
+    ]
+    traced(task, out, tmp_path, children)
+    exporter.import_run(out, tmp_path / "run-ordered", work_root=tmp_path / "work")
+    store = open_run(tmp_path / "run-ordered")
+    try:
+        rows = report.packets(store)
+        assert [row["improved_best"] for row in rows] == [True, False, True]
+        assert [row["attempts"] for row in rows] == [None, None, None]
+        # Candidate rows also reflect each historical improvement.
+        candidates = store.read()["candidates"]
+        assert [candidates[row["candidate_id"]]["improved_best"] for row in rows] == [
+            True,
+            False,
+            True,
+        ]
+    finally:
+        store.close()
+
+    # Without an ordered trace (missing iterations), packet improved_best must be None.
+    original = exporter._programs
+
+    def incomplete(*args):
+        found, iterations, reasons = original(*args)
+        reasons.append("No evolution trace; programs come from the latest checkpoint.")
+        return found, iterations, reasons
+
+    monkeypatch.setattr(exporter, "_programs", incomplete)
+    exporter.import_run(out, tmp_path / "run-incomplete", work_root=tmp_path / "work")
+    incomplete_store = open_run(tmp_path / "run-incomplete")
+    try:
+        rows = report.packets(incomplete_store)
+        assert [row["improved_best"] for row in rows] == [None, None, None]
+    finally:
+        incomplete_store.close()

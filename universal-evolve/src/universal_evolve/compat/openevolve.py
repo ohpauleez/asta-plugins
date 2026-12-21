@@ -1152,8 +1152,27 @@ def _populate(
         id_map[program["id"]] = cid
         return cid, row
 
+    ordered_history = not any(
+        r.startswith(
+            (
+                "No evolution trace;",
+                "Iterations missing from the trace",
+                "Generations without a program",
+                "Generations with more than one program:",
+            )
+        )
+        for r in reasons
+    ) and all(type(it.get("iteration")) is int for it in iterations)
+
+    running_best = None
     for program in _roots(export_dir, manifest, programs, seeds, files_of):
-        add(program, origin="seed", parents=())
+        cid, row = add(program, origin="seed", parents=())
+        fitness = row.get("fitness")
+        if fitness is not None and (running_best is None or fitness > running_best):
+            running_best = fitness
+            if ordered_history:
+                with store.tx("seed_best_imported", {"candidate": cid}) as state:
+                    state["candidates"][cid]["improved_best"] = True
     for iteration in iterations:
         with store.tx("sequence_allocated") as state:
             pid = next_id(state, "p")
@@ -1168,7 +1187,7 @@ def _populate(
             "inspirations": [],
             "created": timestamp(),
             "attempts": 0,
-            "improved_best": False,
+            "improved_best": False if ordered_history else None,
             "import": {"engine": engine_name, "iteration": iteration["iteration"]},
             "prompt_key": prompt_key(
                 iteration.get("prompt", {}).get("system"),
@@ -1177,6 +1196,7 @@ def _populate(
         }
         if iteration["parent"] and iteration["parent"] not in id_map:
             unresolved.append(iteration["parent"])
+        improved_cid = None
         if iteration["child"]:
             program = programs[iteration["child"]]
             parents = (
@@ -1185,10 +1205,21 @@ def _populate(
                 else []
             )
             cid, row = add(program, origin="packet", parents=parents, packet=pid)
+            improved = False if ordered_history else None
+            fitness = row.get("fitness")
+            if (
+                ordered_history
+                and fitness is not None
+                and (running_best is None or fitness > running_best)
+            ):
+                running_best = fitness
+                improved = True
+                improved_cid = cid
             packet.update(
                 candidate=cid,
                 outcome=row["outcome"],
                 outcome_reason=row["outcome_reason"],
+                improved_best=improved,
             )
         else:
             error = iteration["error"] or ""
@@ -1201,6 +1232,8 @@ def _populate(
         ) as state:
             state["packets"][pid] = {**packet, "finished": timestamp()}
             state["run"]["issued"] += 1
+            if improved_cid:
+                state["candidates"][improved_cid]["improved_best"] = True
     # Join bridge requests to iterations by their prompt. OpenEvolve can send the
     # same prompt more than once; those are paired in order of creation.
     queues = {}
@@ -1259,7 +1292,7 @@ def _populate(
 
         best = ranked(documents(state["candidates"]))
         state["run"]["best"] = best[0]["id"] if best else None
-        if best:
+        if best and not ordered_history:
             state["candidates"][best[0]["id"]]["improved_best"] = True
         objectives.update_front(state)
     return {

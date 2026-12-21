@@ -47,6 +47,175 @@ def lineage(store, *, include_private=False):
     ]
 
 
+TOKEN_KEYS = (
+    "input_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "output_tokens",
+    "reasoning_tokens",
+)
+
+
+def _packet_usage(records):
+    empty_components = dict.fromkeys(TOKEN_KEYS)
+    if not records:
+        return None, None, empty_components, None, None, {}
+    statuses = {r.get("usage_status") for r in records}
+    if statuses == {"not_applicable"}:
+        return "not_applicable", None, empty_components, None, None, {}
+    if "missing" in statuses:
+        usage_status = "missing"
+    elif "reported" in statuses:
+        usage_status = "reported"
+    else:
+        usage_status = next(iter(statuses))
+    reported = [r for r in records if r.get("usage_status") == "reported"]
+    if not reported or usage_status != "reported":
+        return usage_status, None, empty_components, None, None, {}
+
+    components = {
+        key: sum(r[key] for r in reported)
+        if all(r.get(key) is not None for r in reported)
+        else None
+        for key in TOKEN_KEYS
+    }
+    raw_totals = [
+        r.get("raw", {}).get("totalTokens") if isinstance(r.get("raw"), dict) else None
+        for r in reported
+    ]
+    if all(type(v) is int for v in raw_totals):
+        tokens = sum(raw_totals)
+    elif all(components[key] is not None for key in TOKEN_KEYS):
+        tokens = sum(components.values())
+    else:
+        tokens = None
+
+    by_basis = {}
+    for record in reported:
+        basis = record.get("cost_basis") or "unknown"
+        by_basis.setdefault(basis, []).append(record.get("cost"))
+    cost_by_basis = {
+        basis: sum(values) if all(v is not None for v in values) else None
+        for basis, values in sorted(by_basis.items())
+    }
+    if len(cost_by_basis) == 1:
+        sole_basis, sole_cost = next(iter(cost_by_basis.items()))
+        if sole_basis != "unknown" and sole_cost is not None:
+            cost, cost_basis = sole_cost, sole_basis
+        else:
+            cost, cost_basis = None, None
+    else:
+        cost, cost_basis = None, None
+    return usage_status, tokens, components, cost, cost_basis, cost_by_basis
+
+
+def packets(store, *, include_private=False):
+    """One row per issued packet, left-joined with candidate and attempt usage.
+
+    Unlike ``lineage`` (candidate rows only), this includes proposals that
+    failed before candidate creation (``parse_failed``, ``out_of_region``,
+    ``unsafe_response``, ``lease_expired``, ``abandoned``, ``cancelled``).
+    """
+    state = store.read()
+    candidates = state["candidates"]
+    import_attempts_known = (state["run"].get("funnel_import") or {}).get(
+        "physical_proposer_attempts"
+    ) is not None
+    attempts_by_packet = {}
+    for attempt in state["attempts"].values():
+        pid = attempt.get("packet")
+        if pid:
+            attempts_by_packet.setdefault(pid, []).append(attempt)
+    usage_by_packet = {}
+    for record in state["usage"].values():
+        source = record.get("source") or {}
+        pid = source.get("packet")
+        if pid:
+            usage_by_packet.setdefault(pid, []).append(record)
+    rows = []
+    for packet in state["packets"].values():
+        pid = packet["id"]
+        cid = packet.get("candidate")
+        candidate = candidates.get(cid) if cid else None
+        packet_attempts = attempts_by_packet.get(pid, [])
+        proposer = (
+            (candidate.get("proposer") if candidate else None)
+            or (packet_attempts[-1].get("proposer") if packet_attempts else None)
+            or packet.get("proposer")
+            or {}
+        )
+        (
+            usage_status,
+            tokens,
+            components,
+            cost,
+            cost_basis,
+            cost_by_basis,
+        ) = _packet_usage(usage_by_packet.get(pid, []))
+        managed = bool(packet.get("managed", False))
+        if managed or packet.get("operator") == "inject":
+            attempts = packet.get("attempts")
+        elif packet.get("import"):
+            attempts = packet.get("attempts") if import_attempts_known else None
+        else:
+            # In-session physical proposer attempts are unknown unless managed.
+            attempts = None
+        diff = (candidate or {}).get("diff") or {}
+        row = {
+            "packet_id": pid,
+            "created": packet.get("created"),
+            "finished": packet.get("finished"),
+            "operator": packet.get("operator"),
+            "island": packet.get("island"),
+            "parents": packet.get("parents", []),
+            "mode": packet.get("mode"),
+            "state": packet.get("state"),
+            "packet_outcome": packet.get("outcome"),
+            "packet_outcome_reason": packet.get("outcome_reason"),
+            "improved_best": packet.get("improved_best"),
+            "managed": managed,
+            "attempts": attempts,
+            "proposer_agent": proposer.get("agent"),
+            "proposer_model": proposer.get("model"),
+            "proposer_mode": proposer.get("mode"),
+            "proposer_profile": proposer.get("profile"),
+            "usage_status": usage_status,
+            "proposer_tokens": tokens,
+            **components,
+            "proposer_cost": cost,
+            "proposer_cost_basis": cost_basis,
+            "proposer_cost_by_basis": cost_by_basis,
+            "candidate_id": cid,
+            "origin": candidate.get("origin") if candidate else None,
+            "generation": candidate.get("generation") if candidate else None,
+            "candidate_outcome": candidate.get("outcome") if candidate else None,
+            "candidate_outcome_reason": (
+                candidate.get("outcome_reason") if candidate else None
+            ),
+            "valid": candidate.get("valid") if candidate else None,
+            "score": candidate.get("score") if candidate else None,
+            "fitness": candidate.get("fitness") if candidate else None,
+            "screened_at": candidate.get("screened_at") if candidate else None,
+            "duplicate_of": candidate.get("duplicate_of") if candidate else None,
+            "functional_duplicate_of": (
+                candidate.get("functional_duplicate_of") if candidate else None
+            ),
+            "restored_outside_regions": (
+                candidate.get("restored_outside_regions") if candidate else None
+            ),
+            "diff_files": diff.get("files"),
+            "diff_added": diff.get("added"),
+            "diff_removed": diff.get("removed"),
+            "eval_launches": candidate.get("eval_launches") if candidate else None,
+            "eval_seconds": candidate.get("eval_seconds") if candidate else None,
+            "admitted_island": candidate.get("admitted_island") if candidate else None,
+        }
+        if include_private:
+            row["private"] = candidate.get("private") if candidate else None
+        rows.append(row)
+    return rows
+
+
 def best_so_far(store) -> list[dict]:
     """The development curve in commit order: one point per evaluated candidate."""
     state = store.read()

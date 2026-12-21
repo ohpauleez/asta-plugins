@@ -1,14 +1,19 @@
 # Evidence and release blockers
 
-**Current status, 2026-12-20:** [project-status.md](project-status.md) is the concise current checklist and timing
-forecast. The dated implementation and phase evidence below is historical where labelled; current milestones are
-876 passing tests in the latest full suite, 52 historical completed live comparison cells, an open symbolic-regression calibration gate, and unrun
-feature-default/locked-final studies. No release or full phase acceptance is implied.
+**Current status, 2026-12-21:** See [../../universal-evolve.md](../../universal-evolve.md) for the current plan
+summary and [../../asta-evolve-workflows_plan.md](../../asta-evolve-workflows_plan.md) for the Phase 4 workflow and
+routing plan. The dated implementation and phase evidence below is historical where labelled. Current milestones:
+the 192-cell Sol feature-default study completed 185/192 cells ($136.09 observed, 0 unknown usage; all v0 defaults
+unchanged, with `start_timeout_seconds` and `_valid_proposal` fixed afterwards); Phase 4 Workstreams 1–4 (the nine
+cross-tool research workflows, assistant routing, `fork --set` with pre-publication candidate validation,
+`note add --research-step`, and unbiased `packets` export) are implemented and pass automated checks; the full engine
+suite passes **925 tests with 6 host-dependent skips**. Locked finals, Phase 4 Workstream 5 live end-to-end runs,
+hosted CI, containment acceptance, and the repository/release split remain open. No release or full phase acceptance
+is implied.
 
 ## Completed feature-study readiness follow-up (2026-12-20)
 
-[pre-study-readiness.md](pre-study-readiness.md) and its
-[compact snapshot](../benchmarks/pre-study-readiness-2026-12-20.json) record the complete follow-up: whole-arm and
+The [compact snapshot](../benchmarks/pre-study-readiness-2026-12-20.json) records the complete follow-up: whole-arm and
 duplicate/unplanned-cell decision guards, bound live/deciding-campaign input, required MO quality evidence,
 complete code/task/environment provenance, and unauthorized-by-default study manifests preserving operator caps.
 Static checks cover all 192/95 registered configurations, and NumPy/SciPy numerical oracles agree on the actual
@@ -83,8 +88,7 @@ model/task. Repaired Sol cost $14.559422; known aggregate cost is $16.897063, in
 smoke and judge checks. Seven historical missing-usage attempts remain unknown, not free. No held-out matrix or
 default-changing experiment ran. See the updated detailed report below for mixed, exploratory performance results.
 
-[live-headless-regression.md](live-headless-regression.md) records the first live cohort under an explicit shared
-$60 threshold: 26 Luna cells completed; Sol completed one cell, failed one and did not run 24 after a missing-cost
+The first live cohort under an explicit shared $60 threshold completed 26 Luna cells; Sol completed one cell, failed one and did not run 24 after a missing-cost
 stop. Gemini 4 Neon passed the judge pilot and full seed/control/trap check, and all three Luna smoke cells passed.
 The first-cohort subtotal was $2.337641; the completed follow-up brings the known aggregate to $16.897063. Six
 rejected Kimi attempts and one cancelled Sol attempt remain unknown, not free.
@@ -139,7 +143,7 @@ severity `@grpc/grpc-js`, `smol-toml` and `zod`, and moderate severity `protobuf
 available upstream. They have not been silently substituted here: advancing the pin or applying dependency
 overrides needs a separate reviewed change and repeated contract checks. This update is not security-certified.
 
-See [headless.md](headless.md) for installation and migration. Plan revision 8 changes the Headless integration,
+See [../README.md](../README.md) and `scripts/install-headless.py` for installation and migration. Plan revision 8 changes the Headless integration,
 not the revision-7 tasks or technique pre-registration.
 
 ## Status

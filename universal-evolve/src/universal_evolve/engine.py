@@ -360,7 +360,10 @@ def start(
     if raw_config is None:
         task, config = configuration.load(task, overrides)
     else:
-        task, config = task.resolve(), configuration.normalize(raw_config)
+        task = task.resolve()
+        config = configuration.normalize(
+            configuration.apply_overrides(raw_config, overrides)
+        )
     selected_runtime = evaluation.preflight(config)
     if config["search"].get("init", {}).get("diverse_seeds") and (
         config["proposer"]["kind"] != "headless" or config["budget"]["cost_usd"] <= 0
@@ -411,14 +414,18 @@ def start(
     ):
         raise EvolveError("execute_inputs_must_be_hashed_inputs")
     seeds = []
+    expected_paths = config["candidate"]["paths"]
     for root in seed_files if seed_files is not None else roots:
-        files = (
-            root
-            if isinstance(root, dict)
-            else read_tree(
-                root, config["candidate"]["paths"], config["candidate"]["max_bytes"]
-            )[0]
-        )
+        if isinstance(root, dict):
+            missing = [path for path in expected_paths if path not in root]
+            if missing:
+                raise EvolveError(f"parse_failed: missing_file: {missing[0]}")
+            extra = sorted(set(root) - set(expected_paths))
+            if extra:
+                raise EvolveError(f"parse_failed: unexpected_file: {extra[0]}")
+            files = {path: root[path] for path in expected_paths}
+        else:
+            files = read_tree(root, expected_paths, config["candidate"]["max_bytes"])[0]
         responses.apply(files, dict(files), config)
         seeds.append(files)
     _check_seed_regions(config, seeds)
@@ -939,7 +946,10 @@ def note_add(
     usage_record=None,
     attempt=None,
     attempts=None,
+    research_step=False,
 ):
+    from .projector import improvements
+
     content = file.read_bytes()
     if len(content) > 65536:
         raise EvolveError("note_too_large")
@@ -961,20 +971,33 @@ def note_add(
             "content": content_text,
             **link,
         }
-        with store.tx(
-            "note_added",
-            {
-                "note": nid,
-                "sha256": row["sha256"],
-                "size": len(content),
-                "author": author,
-                **link,
-            },
-        ) as state:
+        event_data = {
+            "note": nid,
+            "sha256": row["sha256"],
+            "size": len(content),
+            "author": author,
+            **link,
+        }
+        with store.tx("note_added", event_data) as state:
             if state["run"]["status"] in {"sealed", "failed"}:
                 raise EvolveError("run_" + state["run"]["status"], 10)
             if len(state["notes"]) >= 1000:
                 raise EvolveError("note_limit", 4)
+            if research_step:
+                research = state["run"]["config"]["search"].get("research")
+                done = state["run"].get("research") or {}
+                episode = improvements(state)
+                if done.get("episode") == episode:
+                    raise EvolveError("research_step_already_recorded", 4)
+                step = done.get("steps", 0) + 1
+                if research and done.get("steps", 0) >= research.get("max_steps", 2):
+                    raise EvolveError("research_step_limit", 4)
+                state["run"]["research"] = {
+                    "steps": step,
+                    "episode": episode,
+                }
+                row["research_step"] = step
+                event_data["research_step"] = step
             state["notes"][nid] = row
             if usage_record:
                 usage(state, [usage_record], {"note": nid})

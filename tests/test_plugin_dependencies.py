@@ -94,6 +94,8 @@ def test_layers_depend_on_asta_tools():
         assert "asta-tools" in _dependencies(name), name
     assert "asta-flows" in _dependencies("asta-evolve")
     assert "asta-evolve" not in _dependencies("asta-flows")
+    assert "asta-evolve" in _dependencies("asta-assistant")
+    assert "asta-assistant" not in _dependencies("asta-evolve")
 
 
 def test_reference_pattern_catches_long_plugin_names():

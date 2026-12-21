@@ -1,7 +1,7 @@
 ---
 name: do-work
 description: Execute the approved plan in work/<slug>/README.md (status ready), write outputs into work/<slug>/data/, record what happened in the Results section, then hand off to review-work. Use when there is a ready work item.
-allowed-tools: Read(work/**) Read(project.md) Edit(work/**) Write(work/**) Bash(*) Skill(asta-assistant:review-work) Skill(asta-assistant:save-work) Skill(asta-tools:*)
+allowed-tools: Read(work/**) Read(project.md) Edit(work/**) Write(work/**) Bash(*) Skill(asta-assistant:review-work) Skill(asta-assistant:save-work) Skill(asta-tools:*) Skill(asta-evolve:*)
 ---
 
 # Do Work
@@ -29,6 +29,10 @@ Executes a single ready work item end-to-end. The plan in `# Instructions` is th
 3. **Execute step-by-step.** For each step:
    - Run the named tool/command/skill with the specified inputs.
    - Save artifacts under `work/<slug>/data/` using the names from the plan.
+   - For `asta-evolve` work items, follow the contract for the item's phase:
+     - **Launch item (long unattended Headless `asta evolve run`):** start `run` in the background, verify clean startup (`run.json` exists, preflight succeeded), save the launch metadata (run path, process/job handle, log path, effective model/budgets/profiles) under `work/<slug>/data/` and `# Results`, and note explicitly that development and final scores are deferred to the dependent inspect/finalize work item.
+     - **Inspect / verify item:** enforce the completion gate before inspecting — wait for the background completion notification or confirm `asta evolve status RUN --json` reports `status == "stopped"` (if the search is still active/draining, do not inspect incomplete results or seal early; set `status: needs-input` or wait). Copy authoritative summary artifacts (`run.json`, `report.md`, `final.json` when present, and any `certify-claim` report) into `work/<slug>/data/`.
+     - **Finalize item (`heldout`):** confirm explicit operator authorization before sealing, run `asta evolve finalize`, and copy the updated `run.json`, `final.json`, and `report.md` into `work/<slug>/data/`.
    - If a step fails, capture the error verbatim (do not silently retry with a different approach).
 
 4. **Handle deviations.** When reality forces a deviation (a tool produced unexpected output, an external dependency is unavailable, a step turned out to be unnecessary), document it in `# Results` with: what was planned, what actually happened, why the deviation was justified. Do **not** silently substitute one step for another.

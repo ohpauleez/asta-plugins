@@ -1,7 +1,7 @@
 ---
 name: evolve-inspect
 description: Inspect universal-evolve results, compare development and independent final scores, verify or seal a run, and index reports. Use for "show the best candidate", "inspect evolution", "verify the result", or "finalize this search".
-allowed-tools: Bash(asta evolve *) Bash(asta documents *) Read Write(.asta/evolve/**) Skill(asta-tools:artifacts) Skill(asta-tools:asta-documents) Skill(asta-tools:find-literature) Skill(asta-tools:analyze-data) Skill(asta-tools:check-claims) Skill(asta-flows:run-workflow)
+allowed-tools: Bash(asta evolve *) Bash(asta documents *) Read Write(.asta/evolve/**) Skill(asta-tools:artifacts) Skill(asta-tools:asta-documents) Skill(asta-tools:find-literature) Skill(asta-tools:analyze-data) Skill(asta-tools:autodiscovery) Skill(asta-tools:generate-theories) Skill(asta-tools:check-claims) Skill(asta-flows:run-workflow) Skill(asta-evolve:evolve-setup) Skill(asta-evolve:evolve)
 ---
 
 # Inspect an evolutionary run
@@ -48,9 +48,31 @@ limitations, and artifact links. Cooperative means **no confidentiality or host
 isolation**; contained evidence applies only to tested runtimes/configurations.
 Development improvement is not a new scientific record.
 
-Any "new", "first", "record" or "better than published" claim requires independent
-certification, checks against known/equivalent results, and asta-tools:check-claims.
-If this evidence is missing, say "development improvement" and explain the gap.
-The extended certify-claim, lineage-analysis and theorizer workflows are Phase 4;
-do not pretend they have run. Data-analysis handoffs go to asta-tools:analyze-data;
-local research workflows go to asta-flows:run-workflow.
+Any "new", "first", "record" or "better than published" claim requires
+[certifying the claim](workflows/certify-claim.md) — independent certification,
+checks against known/equivalent results, and asta-tools:check-claims. If this
+evidence is missing, say "development improvement" and explain the gap.
+Data-analysis handoffs go to asta-tools:analyze-data; local research workflows
+go to asta-flows:run-workflow.
+
+## Research workflows
+
+- [Certify a claim](workflows/certify-claim.md): independent verification,
+  equivalence/combination checks, and asta-tools:check-claims before novelty claims.
+- [Explain with Theorizer](workflows/explain-with-theorizer.md): lineage
+  improvements as a mission statement for local `theorize --mission-statement`
+  via asta-flows:run-workflow.
+- [Lineage analysis](workflows/lineage-analysis.md): unbiased packet-level CSV
+  (`asta evolve packets`) and candidate lineage export to asta-tools:analyze-data
+  (or asta-tools:autodiscovery across many runs).
+- [Replicate](workflows/replicate.md): 5 independent runs from original `TASK`
+  seeds on a new `dataset_version` against an equal-budget single-incumbent
+  `(1+1)` baseline (≥ 4/5 rule).
+- [Model discovery](workflows/model-discovery.md): literature baseline, data
+  selection, extrapolation search, disjoint finalization, and Theorizer explanation.
+- [Falsify](workflows/falsify.md): turn a conjecture or theory prediction into a
+  violation-score search with `task.target` and `final.kind = "verify"`.
+- [Reproduce published](workflows/reproduce-published.md): verify a published
+  seed against reported numbers, evolve, and compare on held-out data.
+- Literature in the loop: use asta-evolve:evolve (`literature-in-the-loop`).
+- Standalone evaluator red-team: use asta-evolve:evolve-setup (`evaluator-red-team`).

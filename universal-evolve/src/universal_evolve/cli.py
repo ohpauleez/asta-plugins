@@ -293,7 +293,12 @@ def note():
 @click.argument("file", type=click.Path(path_type=Path, exists=True))
 @click.option("--author", default="operator")
 @click.option("--usage", "usage_file", type=click.Path(path_type=Path, exists=True))
-def note_add(run, file, author, usage_file):
+@click.option(
+    "--research-step",
+    is_flag=True,
+    help="Record this note as completing a stagnation research step.",
+)
+def note_add(run, file, author, usage_file, research_step):
     with run_store(run) as store:
         emit(
             engine.note_add(
@@ -301,6 +306,7 @@ def note_add(run, file, author, usage_file):
                 file,
                 author=author,
                 usage_record=loads(usage_file.read_bytes()) if usage_file else None,
+                research_step=research_step,
             )
         )
 
@@ -623,6 +629,25 @@ def lineage(run, format_, include_private, spreadsheet_safe):
 
 @cli.command()
 @click.argument("run", type=click.Path(path_type=Path))
+@click.option(
+    "--format", "format_", type=click.Choice(["jsonl", "csv"]), default="jsonl"
+)
+@click.option("--include-private", is_flag=True)
+@click.option("--spreadsheet-safe", is_flag=True)
+def packets(run, format_, include_private, spreadsheet_safe):
+    """Export one row per issued packet, left-joined with candidate outcomes and usage."""
+    with run_store(run) as store:
+        rows = report.packets(store, include_private=include_private)
+        click.echo(
+            report.rows_csv(rows, spreadsheet_safe=spreadsheet_safe)
+            if format_ == "csv"
+            else "".join(dumps(row) + "\n" for row in rows),
+            nl=False,
+        )
+
+
+@cli.command()
+@click.argument("run", type=click.Path(path_type=Path))
 @click.option("--key", default="")
 @click.option(
     "--format", "format_", type=click.Choice(["jsonl", "csv"]), default="jsonl"
@@ -674,9 +699,14 @@ def verify(run, k, candidate, use_products, front):
 @click.option("--run", "destination", type=click.Path(path_type=Path), required=True)
 @click.option("--k", type=click.IntRange(1), default=1)
 @click.option("--rng-seed", type=click.IntRange(0, 2**53))
-def fork(run, destination, k, rng_seed):
+@click.option("--set", "overrides", multiple=True)
+def fork(run, destination, k, rng_seed, overrides):
     with run_store(run) as store:
-        emit(finalize.fork(store, destination, k=k, rng_seed=rng_seed))
+        emit(
+            finalize.fork(
+                store, destination, k=k, rng_seed=rng_seed, overrides=overrides
+            )
+        )
 
 
 @cli.command("report")

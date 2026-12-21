@@ -1,7 +1,7 @@
 ---
 name: evolve-setup
 description: Turn an optimization or discovery goal into a validated universal-evolve task. Use for "set up an evaluator", "evolve my algorithm", "optimize a prompt", or "find a better construction" when a script can score candidates automatically.
-allowed-tools: Bash(asta evolve *) Read Write Edit Bash(python3 *) Bash(uv *) Skill(asta-tools:find-literature)
+allowed-tools: Bash(asta evolve *) Bash(asta documents *) Read Write Edit Bash(python3 *) Bash(uv *) Skill(asta-tools:find-literature) Skill(asta-evolve:evolve-inspect)
 ---
 
 # Set up an evolutionary task

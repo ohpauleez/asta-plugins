@@ -64,7 +64,17 @@ for name in sys.argv[3:]:
         or not (source / location).resolve().is_relative_to(source)
     ):
         sys.exit(f"  ✗ {name}: expected a local plugin source in {manifest}")
-data["plugins"] = [by_name[name] for name in sys.argv[3:]]
+staged = set(sys.argv[3:])
+data["plugins"] = []
+for name in sys.argv[3:]:
+    entry = dict(by_name[name])
+    if "dependencies" in entry:
+        entry["dependencies"] = [
+            dep
+            for dep in entry["dependencies"]
+            if (dep if isinstance(dep, str) else dep["name"]) in staged
+        ]
+    data["plugins"].append(entry)
 (fixture / manifest).parent.mkdir(parents=True)
 (fixture / manifest).write_text(json.dumps(data), encoding="utf-8")
 for plugin in data["plugins"]:
@@ -163,4 +173,4 @@ if [ "$fail" -ne 0 ]; then
   echo "==> FAILED: plugin install verification for '$TARGET'" >&2
   exit 1
 fi
-echo "==> OK: asta-tools + asta-flows + asta-assistant + asta-dev installed into '$TARGET'"
+echo "==> OK: asta-tools + asta-flows + asta-assistant + asta-dev + asta-evolve installed into '$TARGET'"

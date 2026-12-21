@@ -27,6 +27,7 @@ Same `work/<slug>/README.md` with:
 
 2. **Draft the plan.** Under `# Instructions`, write numbered steps that:
    - Name specific tools, commands, skills, or files for each step.
+   - When the goal is to improve or discover a program, algorithm, model, or prompt and an automatic script can score candidates, use `asta-evolve` (`asta-evolve:evolve-setup`, `asta-evolve:evolve`, `asta-evolve:evolve-inspect`). For long unattended Headless searches, plan separate work items for (a) **launch**, (b) **inspect/verify** (gated on completion: background notification or `asta evolve status RUN --json` reporting `status == "stopped"`), and (c) separately authorized **finalize** for `heldout` tasks. When no automatic scorer exists, use `asta-tools:experiment` or `asta-tools:autodiscovery` instead.
    - Identify expected outputs and where they land (e.g. `work/<slug>/data/<file>`).
    - Note any inputs from prior completed work (link the README).
 

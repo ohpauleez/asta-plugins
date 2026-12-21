@@ -273,21 +273,29 @@ def normalize(raw: dict) -> dict:
     return config
 
 
-def load(task: Path, overrides: tuple[str, ...] = ()) -> tuple[Path, dict]:
-    source = task / "evolve.toml" if task.is_dir() else task
+def apply_overrides(config: dict, overrides: tuple[str, ...] = ()) -> dict:
+    updated = deepcopy(config)
     try:
-        config = tomllib.loads(text(source.read_bytes()))
         for override in overrides:
             key, value = override.split("=", 1)
             parsed = tomllib.loads("value = " + value)["value"]
-            target = config
+            target = updated
             parts = key.split(".")
             for part in parts[:-1]:
                 target = target.setdefault(part, {})
             target[parts[-1]] = parsed
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise EvolveError(f"configuration: {exc}") from exc
+    return updated
+
+
+def load(task: Path, overrides: tuple[str, ...] = ()) -> tuple[Path, dict]:
+    source = task / "evolve.toml" if task.is_dir() else task
+    try:
+        config = tomllib.loads(text(source.read_bytes()))
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         raise EvolveError(f"configuration: {exc}") from exc
-    return source.parent.resolve(), normalize(config)
+    return source.parent.resolve(), normalize(apply_overrides(config, overrides))
 
 
 def environment(config: dict) -> dict:
