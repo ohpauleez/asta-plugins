@@ -9,7 +9,16 @@ from pathlib import Path
 
 import click
 
-from . import __version__, engine, finalize, report, schemas, templates, validation
+from . import (
+    __version__,
+    defaults,
+    engine,
+    finalize,
+    report,
+    schemas,
+    templates,
+    validation,
+)
 from .errors import EvolveError
 from .formats import dumps, duration, loads, publish_files
 from .projector import sync
@@ -394,14 +403,22 @@ def work(run, follow, workers):
 @click.option("--model")
 @click.option(
     "--effort",
-    type=click.Choice(
-        ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
-    ),
+    type=click.Choice(["", *defaults.EFFORTS]),
 )
 @click.option("--mode", type=click.Choice(["files", "message"]))
 @click.option("--profile", type=click.Choice(["cooperative", "contained"]))
 @click.option("--billing", type=click.Choice(["subscription", "api", "auto"]))
 @click.option("--concurrency", type=click.IntRange(1))
+@click.option(
+    "--response-format",
+    type=click.Choice(["auto", "json", "fenced", "search-replace"]),
+)
+@click.option("--validation-retries", type=click.IntRange(0))
+@click.option(
+    "--opencode-providers",
+    type=click.Path(exists=True, dir_okay=False, resolve_path=True),
+    help="Provider-only JSON file for custom local OpenCode models.",
+)
 @click.option("--trust-local", is_flag=True)
 @click.option(
     "--no-cost-limit",
@@ -419,6 +436,9 @@ def run(
     profile,
     billing,
     concurrency,
+    response_format,
+    validation_retries,
+    opencode_providers,
     trust_local,
     no_cost_limit,
     binary,
@@ -442,6 +462,9 @@ def run(
                 "profile": profile,
                 "billing": billing,
                 "concurrency": concurrency,
+                "response_format": response_format,
+                "validation_retries": validation_retries,
+                "opencode_providers": opencode_providers,
             },
             trust_local=trust_local,
             binary=binary,
@@ -454,13 +477,7 @@ def run(
 @click.argument("run", type=click.Path(path_type=Path))
 @click.argument("packet")
 def self_check(run, packet):
-    """Run only the public self-check; never supplies a ranking score."""
-    import os
-    import signal
-    import subprocess
-
-    from .proposers.headless import strip_harness
-
+    """Validate response structure, markers, syntax and optional public self-check."""
     with run_store(run) as store:
         state = store.read()
         row = state["packets"].get(packet)
@@ -474,42 +491,10 @@ def self_check(run, packet):
         )
         if profile != "cooperative":
             raise EvolveError("self_check_is_cooperative_only", 7)
-        check = state["run"]["config"]["evaluate"].get("self_check")
-        if not check:
-            raise EvolveError("no_public_self_check", 3)
-        workspace = Path(row["workspace"])
-        argv = [
-            arg.replace("{workspace}", str(workspace)).replace(
-                "{candidate}", str(workspace / "response/files")
-            )
-            for arg in check["command"]
-        ]
-        env = strip_harness(os.environ)
-        process = subprocess.Popen(
-            argv,
-            cwd=workspace,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-        )
-        try:
-            stdout, stderr = process.communicate(
-                timeout=duration(check.get("timeout", "30s"))
-            )
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-            raise EvolveError("self_check_timeout", 3) from None
-        emit(
-            {
-                "packet": packet,
-                "exit_code": process.returncode,
-                "stdout": stdout[-16384:],
-                "stderr": stderr[-16384:],
-            }
-        )
+        result = engine.validate_submission(store, packet)
+        if result["stage"] == "self_check" and result["reason"] == "self_check_timeout":
+            raise EvolveError("self_check_timeout", 3)
+        emit(result)
 
 
 @cli.command()

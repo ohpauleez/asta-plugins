@@ -13,6 +13,43 @@ cost under a `$100` cap, 0 unknown usage, plus 4 `asta literature find`, 2 hoste
 Locked finals, hosted CI, containment/long-harness acceptance, and the repository/release split remain open. No release
 or full v0.1.0 acceptance is implied.
 
+## Local-model evaluation and proposer ergonomics (2026-12-21)
+
+End-to-end and benchmark evaluation with a local 4B GGUF model (`lemonade/user.allenai_DR-Tulu2-4B-GGUF-Q8_0`
+through OpenCode + Lemonade at `$0.00` cloud spend, `0` unknown usage) motivated and verified the following engine
+improvements:
+
+- **Response format (`proposer.response_format = "auto"`):** defaults to CommonMark fenced code blocks (`fenced`)
+  for Headless agents without `--output-schema` (OpenCode, Gemini, Pi, Cursor, ACP), keeping schema-enforced JSON
+  for Claude/Codex and explicit `"json"`/`"fenced"`/`"search-replace"` overrides.
+- **Pre-submission validation & repair (`engine.validate_submission`, `self-check`, `proposer.validation_retries`):**
+  `universal-evolve self-check` now validates paths, `EVOLVE-BLOCK` markers, and Python syntax even without a task
+  `evaluate.self_check`, and runs the public check when configured. All 10 Python example tasks and both Python
+  templates now ship lightweight public `self_check.py` hooks and explicit Python 3.11+ seed type hints. Opt-in
+  `proposer.validation_retries` feeds exact parser/marker/syntax/`self_check` errors back within
+  `budget.attempts_per_packet` while recording durable `attempt_validation_failed` events.
+- **Custom local providers & variant checks ([headless.md](headless.md)):** `opencode_no_tools.py` accepts a
+  provider-only JSON file via `--opencode-providers` / `"opencode_providers"` / `UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE`
+  without relaxing tool/MCP/config isolation, refuses unsupported `#variant` flags before dispatch (exit `86`), and
+  automatically defaults `effort` to `""` for custom provider models without declared variants.
+- **Functional-duplicate feedback:** `packets.py` notes `functional_duplicate_of` in candidate assessments.
+- **Exploratory local-model evidence (`DR-Tulu2-4B`, not formal adoption confirmation):**
+  - On `k-module-6x6` (1 replicate, 10 proposals), switching from JSON to `fenced` + `validation_retries = 1` lifted
+    native valid rate from `0.30` to `0.90` and progress π from `0.000` to `0.600` (AUC `0.440`).
+  - On `function-minimization-10d` (3 replicates, 15 proposals), typed seeds + `fenced` + `validation_retries = 1` +
+    public sphere `self_check` lifted native valid rate from `0.00` to `0.67` across all 3 replicates and median π
+    from `0.000` to `0.334`.
+  - A paired 3-replicate A/B test on `function-minimization-10d` (`search.repair.immediate = 0` vs `1`, 15 proposals)
+    supported keeping `search.repair.immediate = 0`: control beat immediate repair on median π (`0.334` vs `0.112`),
+    AUC on 3/3 replicates (`0.185` vs `0.051`), valid rate (`0.67` vs `0.40`), tokens, and wall time.
+  - Full-access OpenCode E2E with all 30 Asta skills loaded confirmed `DR-Tulu2-4B` autonomously loaded
+    `evolve-inspect`, ran `asta evolve status/best` and `asta literature find`, and produced an accurate grounded
+    inspection report in 75.2 s at `$0.00`.
+  - Local artifacts: `.asta/evolve/local-tulu2-20261221/REPORT.md`,
+    `.asta/evolve/local-tulu2-20261221/stage2/bench-6cell-matrix/matrix.json`,
+    `.asta/evolve/local-tulu2-20261221/after-plan-check/comparison.json`, and
+    `.asta/evolve/local-tulu2-20261221/ab-immediate-repair/ab-results.json`.
+
 ## Phase 4 end-to-end workflow & routing acceptance (2026-12-21)
 
 Under an explicit `$100` spending cap, all §16 Phase 4 acceptance checks completed and indexed 25 documents into

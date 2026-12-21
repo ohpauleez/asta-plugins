@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import defaults
 from .errors import EvolveError
-from .formats import candidate_paths, duration, path_name, text
+from .formats import candidate_paths, duration, loads, path_name, text
 from .schemas import validate
 
 COMMENTS = {
@@ -103,6 +103,50 @@ def evaluation_budget(config: dict, proposals: int) -> int:
     return (seeds + proposals) * plan_size(spec) * (spec["infra_retries"] + 1)
 
 
+def custom_provider_lacks_variants(
+    model: str | None, providers_path: str | None
+) -> bool:
+    """True when ``model`` belongs to a custom providers file entry with no variants."""
+    if not model or "/" not in model or not providers_path:
+        return False
+    provider_id, model_id = model.split("/", 1)
+    model_id = model_id.split("#", 1)[0]
+    try:
+        data = loads(Path(providers_path).read_bytes())
+    except (OSError, EvolveError):
+        return False
+    providers = data.get("providers") if isinstance(data, dict) else None
+    entry = providers.get(provider_id) if isinstance(providers, dict) else None
+    if not isinstance(entry, dict):
+        return False
+    models = entry.get("models")
+    if isinstance(models, dict) and model_id in models:
+        spec = models[model_id]
+        if isinstance(spec, dict) and spec.get("variants"):
+            return False
+    return True
+
+
+def self_check_files(root: Path, config: dict) -> dict[str, Path]:
+    """Regular task-relative files referenced as ``{task}/...`` in ``evaluate.self_check``."""
+    check = config.get("evaluate", {}).get("self_check")
+    if not check:
+        return {}
+    root = root.resolve()
+    files: dict[str, Path] = {}
+    for arg in check.get("command", []):
+        if not isinstance(arg, str) or not arg.startswith("{task}/"):
+            continue
+        rel = path_name(arg[len("{task}/") :])
+        candidate = root / rel
+        if candidate.is_symlink() or not candidate.is_file():
+            raise EvolveError(f"missing_self_check_file: {rel}", 3)
+        if not candidate.resolve().is_relative_to(root):
+            raise EvolveError(f"unsafe_self_check_file: {rel}", 3)
+        files[rel] = candidate
+    return files
+
+
 def normalize(raw: dict) -> dict:
     validate("task", raw)
     config = deepcopy(raw)
@@ -179,6 +223,17 @@ def normalize(raw: dict) -> dict:
     if duration(config["proposer"]["timeout"]) <= 0:
         raise EvolveError("nonpositive_timeout: proposer.timeout")
     if config["proposer"]["kind"] == "headless":
+        if (
+            "effort" not in config["proposer"]
+            and config["proposer"].get("agent", defaults.HEADLESS["agent"])
+            == "opencode"
+            and custom_provider_lacks_variants(
+                config["proposer"].get("model"),
+                config["proposer"].get("opencode_providers")
+                or os.environ.get("UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE"),
+            )
+        ):
+            config["proposer"]["effort"] = ""
         for key, value in defaults.HEADLESS.items():
             config["proposer"].setdefault(key, value)
     if config["proposer"]["kind"] == "command":

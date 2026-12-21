@@ -65,12 +65,14 @@ def protect(parent: bytes, child: bytes, language: str, outside: str):
 
 def _fences(message: str, single: str | None):
     lines = message.splitlines(keepends=True)
-    blocks, index = [], 0
+    blocks, prose, index = [], [], 0
     while index < len(lines):
         opening = re.fullmatch(r" {0,3}(`{3,}|~{3,})([^\r\n]*)\r?\n?", lines[index])
-        index += 1
         if not opening:
+            prose.append(lines[index])
+            index += 1
             continue
+        index += 1
         fence, info = opening[1], opening[2]
         if fence.startswith("`") and "`" in info:
             raise EvolveError("parse_failed: malformed_fence")
@@ -94,11 +96,13 @@ def _fences(message: str, single: str | None):
         blocks.append((path_match[1] if path_match else None, "".join(content)))
     if single and len(blocks) == 1 and blocks[0][0] is None:
         blocks[0] = (single, blocks[0][1])
-    return [
+    files = [
         {"path": path, "content": content}
         for path, content in blocks
         if path is not None
     ]
+    summary = re.sub(r"\n{3,}", "\n\n", "".join(prose).strip())[:4000]
+    return files, summary
 
 
 JSON_FENCE = re.compile(
@@ -127,14 +131,17 @@ def parse(message: bytes, parent: dict[str, bytes]):
         )
     elif "<<<<<<< SEARCH" in message_text.splitlines():
         lines = message_text.splitlines(keepends=True)
-        edits, index = [], 0
+        edits, prose, index = [], [], 0
         while index < len(lines):
             if lines[index].rstrip("\r\n") != "<<<<<<< SEARCH":
+                prose.append(lines[index])
                 index += 1
                 continue
             path = single
             if index and lines[index - 1].strip() in parent:
                 path = lines[index - 1].strip()
+                if prose and prose[-1] == lines[index - 1]:
+                    prose.pop()
             if path is None:
                 raise EvolveError("parse_failed: missing_path")
             index += 1
@@ -155,12 +162,13 @@ def parse(message: bytes, parent: dict[str, bytes]):
                 chunks.append("".join(chunk))
                 index += 1
             edits.append({"path": path, "search": chunks[0], "replace": chunks[1]})
-        response = {"summary": "", "edits": edits}
+        summary = re.sub(r"\n{3,}", "\n\n", "".join(prose).strip())[:4000]
+        response = {"summary": summary, "edits": edits}
     else:
-        files = _fences(message_text, single)
+        files, summary = _fences(message_text, single)
         if not files:
             raise EvolveError("parse_failed: no_recognized_form")
-        response = {"summary": "", "files": files}
+        response = {"summary": summary, "files": files}
     items = response.get("files", response.get("edits", []))
     seen, result = set(), dict(parent)
     for item in items:
@@ -205,3 +213,27 @@ def apply(parent: dict[str, bytes], child: dict[str, bytes], config: dict):
     if sum(map(len, child.values())) > candidate["max_bytes"]:
         raise EvolveError("parse_failed: max_bytes")
     return child, restored
+
+
+def check_syntax(files: dict[str, bytes], language: str) -> str | None:
+    """Pure static syntax check (never executes candidate code)."""
+    if language != "python":
+        return None
+    for path, content in sorted(files.items()):
+        if not path.endswith(".py"):
+            continue
+        try:
+            source = text(content)
+            compile(source, path, "exec")
+        except (
+            EvolveError,
+            SyntaxError,
+            ValueError,
+            RecursionError,
+            MemoryError,
+        ) as exc:
+            if isinstance(exc, SyntaxError):
+                location = f":{exc.lineno}" if exc.lineno else ""
+                return f"syntax_error: {path}{location}: {exc.msg}"
+            return f"syntax_error: {path}: {type(exc).__name__}: {exc}"
+    return None

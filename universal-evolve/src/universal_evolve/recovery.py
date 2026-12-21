@@ -166,8 +166,23 @@ def recover(store):
                         {"attempt": aid, "packet": attempt["packet"]},
                     )
                     state["attempts"][aid]["usage"] = identifiers
+            self_check_kills = []
+            active_checks = dict(state["run"].get("self_checks") or {})
+            for cid, entry in list(active_checks.items()):
+                if not alive(entry.get("owner")) or state["run"]["status"] in {
+                    "stopping",
+                    "stopped",
+                    "sealed",
+                    "failed",
+                }:
+                    self_check_kills.append(entry.get("process"))
+                    active_checks.pop(cid, None)
+            if active_checks != (state["run"].get("self_checks") or {}):
+                state["run"]["self_checks"] = active_checks
             kills, taken = reclaim(state)
         for record in attempt_kills:
+            kill_record(record)
+        for record in self_check_kills:
             kill_record(record)
         for _, record in kills:
             kill_record(record)

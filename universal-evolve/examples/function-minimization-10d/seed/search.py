@@ -1,7 +1,17 @@
 """Random search: the baseline."""
 
+import random
+from collections.abc import Callable
 
-def minimize(f, lo, hi, dim, budget, rng):
+
+def minimize(
+    f: Callable[[list[float]], float],
+    lo: float,
+    hi: float,
+    dim: int,
+    budget: int,
+    rng: random.Random,
+) -> list[float]:
     # EVOLVE-BLOCK-START
     best, best_value = None, float("inf")
     for _ in range(budget):

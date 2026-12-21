@@ -66,7 +66,8 @@ cost is $12.668537 under its separate $20 threshold, with no new unresolved mode
 flagged startup rejection remains preserved with the user-acknowledged proof that no model was dispatched; a native
 startup routing/binary fix and fresh tests pass. Short resource probes pass at 12 calls, not 8/4 cells; full joint
 cell/evaluator sustained limits remain distinct. No model job is running. See
-[pre-study readiness](universal-evolve/docs/pre-study-readiness.md); a separate additional $20 covers diagnostics,
+[pre-study-readiness-2026-12-20.json](universal-evolve/benchmarks/pre-study-readiness-2026-12-20.json) and
+[evidence.md](universal-evolve/docs/evidence.md); a separate additional $20 covers diagnostics,
 not the study or held-out finals.
 The registered 192-cell Sol/95-cell Luna feature study, its decisions and locked finals remain unrun as of 2026-12-20.
 
@@ -1349,13 +1350,16 @@ agent = "opencode"         # claude | codex | opencode | pi | gemini | cursor | 
 acp_agent = ""             # required for agent = "acp" unless acp_command is set
 acp_command = ""
 model = ""                 # empty uses the Headless or agent default
-effort = "high"            # none | minimal | low | medium | high | xhigh | max | ultra
+effort = "high"            # "" (omit variant) | none | minimal | low | medium | high | xhigh | max | ultra
 mode = "message"           # message | files
 profile = "cooperative"    # cooperative | contained
 billing = "subscription"   # claude/codex only: subscription | api | auto
 timeout = "15m"
 concurrency = 2
 max_prompt_bytes = 0       # 0 = take it from the capability matrix
+response_format = "auto"   # auto (json when output_schema is supported, else fenced) | json | fenced | search-replace
+validation_retries = 0     # opt-in message-mode pre-submission validation retries within attempts_per_packet
+# opencode_providers = "providers.json"       # optional provider-only JSON for custom local OpenCode models
 # docker_image = "registry/image@sha256:..." # optional, contained only; full 64-hex digest
 ```
 
@@ -1466,7 +1470,11 @@ OpenCode's separate title-generation call. This is tool and configuration isolat
 **Attempts and retries:**
 
 - Headless non-zero exits, timeouts and empty final messages are retried, up to `attempts_per_packet`.
-- **Parse failures are not retried.** They are the packet's outcome, so the failure rate stays visible.
+- **Parse failures are not retried by default** (`validation_retries = 0`): they are the packet's outcome, so the
+  failure rate stays visible. When an operator explicitly sets `validation_retries > 0` in message mode, the runner
+  may dry-run structural, region, syntax and public `self_check` validation (under the run's evaluation isolation and
+  frozen minimal environment) before `tell`, record an `attempt_validation_failed` event, and issue a bounded repair
+  attempt within `attempts_per_packet` (still counted in attempts and cost).
 - While a call runs, the runner renews its packet's lease when less than half of `budget.lease` is left.
 - A cancelled call's worker gets SIGTERM and 5 s, longer than the SDK's own 2 s cleanup, before SIGKILL, so the
   SDK can end Headless's separate process group.
@@ -2814,7 +2822,7 @@ for substantive debugging; effect analysis/reporting needs 2–4 focused hours. 
 14 supported cells, a 1.87 h point estimate at two cells at once and about $7.68 before retunes. These estimates do
 not change the registered features, arms, replicates or decision rules and do not authorize any spending. Re-run
 the planner on final calibrated task versions. Full assumptions and snapshot:
-[project-status.md](universal-evolve/docs/project-status.md),
+[evidence.md](universal-evolve/docs/evidence.md),
 [planning-2026-12-20.json](universal-evolve/benchmarks/planning-2026-12-20.json).
 
 **Sol campaign execution (2026-12-21).** The 192-cell Sol campaign ran on the confirmed `full-fit-v2`/thread-pinned

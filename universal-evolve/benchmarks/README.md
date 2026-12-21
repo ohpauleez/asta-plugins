@@ -7,9 +7,9 @@ calls are separate physical effort. Wall time is context, not a quality measure.
 ## Current status (2026-12-20)
 
 The Headless-main regression completed 52 selected comparison cells (Luna and repaired Sol), with complete budgets,
-histories and common scoring identities within each model/task. It is not the registered feature-default study or
-locked final matrix; neither has run. See [live results](../docs/live-headless-regression.md) and the
-[current checklist/forecast](../docs/project-status.md).
+histories and common scoring identities within each model/task. The subsequent 192-cell Sol feature-default study
+completed 185/192 cells ($136.09, 0 unknown usage) with all v0 defaults unchanged; the locked final matrix remains
+unrun. See [evidence.md](../docs/evidence.md) and [pre-study-readiness-2026-12-20.json](pre-study-readiness-2026-12-20.json).
 
 `strip-packing-75` is the fifth adoption task; circle packing is smoke/comparison only. The original unamended
 symbolic task missed calibration (π 0.0736), but the selected **full-fit-v2** contract now confirms it at
@@ -23,9 +23,8 @@ variant reaches 0.9010/0.7831 (one above band), without replacing the registered
 rechecks completed in band; all eight diagnostic cells have full budgets/histories and no unknown usage, at aggregate
 reported cost $5.104344 including judge/classifier health checks. See the [diagnostic snapshot](calibration-diagnosis-2026-12-20.json), not the old
 regression matrix alone, for current evidence and status.
-The subsequent [completed readiness follow-up](../docs/pre-study-readiness.md) and
-[readiness snapshot](pre-study-readiness-2026-12-20.json) supersede those unamended calibration statuses. All five
-selected adoption baselines are in band, positive Asta research-note and Pareto/front paths pass, and 12-call
+The subsequent [readiness snapshot](pre-study-readiness-2026-12-20.json) supersedes those unamended calibration statuses.
+All five selected adoption baselines are in band, positive Asta research-note and Pareto/front paths pass, and 12-call
 resource probes pass. Reported follow-up cost is $12.668537 under a separate $20 threshold, with no new unresolved
 model usage; an acknowledged original startup flag remains preserved with evidence of pre-dispatch rejection.
 
@@ -57,7 +56,7 @@ examples remain unchanged; `--symbolic-policy legacy` explicitly prepares the ol
 tasks also pin numerical threading, and derived tasks use the prepared source. `--development-only` avoids copying
 final data for these development tasks. Full-fit-v2 is confirmed by fresh pilots; use the frozen amended
 task/reference identities, not earlier unamended scores, and do not default to collecting the unauthorized study.
-See [readiness follow-up](../docs/pre-study-readiness.md).
+See [evidence.md](../docs/evidence.md) and [pre-study-readiness-2026-12-20.json](pre-study-readiness-2026-12-20.json).
 `--banking77-source DIR` reads local CSVs instead of downloading them. Its output
 lists the tasks and a reference table ready for the manifest. `--authorize-model-calls` writes
 explicit authorization into evaluator settings; it is not permission to exceed a

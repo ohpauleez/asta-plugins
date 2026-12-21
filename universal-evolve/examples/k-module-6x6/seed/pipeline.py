@@ -1,4 +1,4 @@
-def configure():
+def configure() -> dict[str, str]:
     # EVOLVE-BLOCK-START
     return {
         "loader": "csv",

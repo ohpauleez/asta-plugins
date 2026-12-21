@@ -486,7 +486,9 @@ def sandbox(config, spec, phase, locations, command, run_id, lid, *, env, task_m
     mapped = {
         key: f"/ue/{key}" for key in locations if key not in {"stage", "repeat", "seed"}
     }
-    mapped.update({k: locations[k] for k in ("stage", "repeat", "seed")})
+    mapped.update(
+        {k: locations[k] for k in ("stage", "repeat", "seed") if k in locations}
+    )
     writable_keys = {"scratch", "exec_out" if phase == "execute" else "out"}
     mounts = {
         key: value

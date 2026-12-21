@@ -9,13 +9,13 @@ from ..errors import EvolveError
 from ..formats import atomic_write, toml_dump
 
 TEMPLATES = ("python-function", "external", "prompt", "model-discovery")
-PYTHON_SEED = b"""def transform(values):
+PYTHON_SEED = b"""def transform(values: list[float]) -> list[float]:
     # EVOLVE-BLOCK-START
     return list(values)
     # EVOLVE-BLOCK-END
 """
 MODEL_SEED = b'''# EVOLVE-BLOCK-START
-def fit(X, y):
+def fit(X: list[float], y: list[float]) -> list[float]:
     """Least-squares line through the fit split."""
     n = len(X)
     mx, my = sum(X) / n, sum(y) / n
@@ -24,10 +24,36 @@ def fit(X, y):
     return [slope, my - slope * mx]
 
 
-def expression(X, theta):
+def expression(X: list[float], theta: list[float]) -> list[float]:
     return [theta[0] * x + theta[1] for x in X]
 # EVOLVE-BLOCK-END
 '''
+PYTHON_SELF_CHECK = b"""import importlib.util
+import math
+import pathlib
+import sys
+
+spec = importlib.util.spec_from_file_location("solution", pathlib.Path(sys.argv[1]) / "solution.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+out = mod.transform([1.0, 2.0, 3.0])
+if not isinstance(out, list) or len(out) != 3 or any(not math.isfinite(v) for v in out):
+    raise SystemExit("transform([1.0, 2.0, 3.0]) must return a 3-element list of finite floats")
+"""
+MODEL_SELF_CHECK = b"""import importlib.util
+import math
+import pathlib
+import sys
+
+spec = importlib.util.spec_from_file_location("law", pathlib.Path(sys.argv[1]) / "law.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+xs, ys = [1.0, 2.0, 3.0], [2.0, 4.0, 6.0]
+theta = mod.fit(xs, ys)
+pred = mod.expression(xs, theta)
+if len(pred) != len(xs) or any(not math.isfinite(v) for v in pred):
+    raise SystemExit("expression(X, theta) must return one finite value per input")
+"""
 # Each external language: the candidate file, a seed that echoes its input, a
 # negative control that prints nothing, and the fixed offline build.
 EXTERNAL = {
@@ -298,6 +324,11 @@ def init(directory: Path, *, template="python-function", language=None):
         _copy(directory, "python_function", ["problem.py", "judge.py"])
         inputs = ["eval/*.py"]
         evaluate, final = _split(inputs, harness), _split(inputs, harness, final=True)
+        (directory / "self_check.py").write_bytes(PYTHON_SELF_CHECK)
+        evaluate["self_check"] = {
+            "command": ["python3", "-I", "{task}/self_check.py", "{candidate}"],
+            "timeout": "15s",
+        }
         description = "Map each finite real x to x*x, preserving input order and length. Score is mean squared error (minimize).\n"
     elif template == "model-discovery":
         path, seed, language = "law.py", MODEL_SEED, "python"
@@ -308,6 +339,11 @@ def init(directory: Path, *, template="python-function", language=None):
         visible = [*harness, "eval/data/*.json"]
         inputs = ["eval/*.py", "eval/data/*.json", "eval/answers/*.json"]
         evaluate = _split(inputs, visible, "60s")
+        (directory / "self_check.py").write_bytes(MODEL_SELF_CHECK)
+        evaluate["self_check"] = {
+            "command": ["python3", "-I", "{task}/self_check.py", "{candidate}"],
+            "timeout": "15s",
+        }
         final = _split(inputs, visible, final=True)
         description = (
             "Discover the law behind three groups of noisy data, each y = f(x) for scalar x.\n"

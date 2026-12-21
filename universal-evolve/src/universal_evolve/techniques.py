@@ -160,6 +160,16 @@ def resolve(base, choice):
     }
     if "#" in choice.get("model", "") and "effort" not in choice:
         selected.pop("effort", None)
+    elif "effort" not in choice and selected.get("agent", "opencode") == "opencode":
+        import os
+
+        from .config import custom_provider_lacks_variants
+
+        providers_path = selected.get("opencode_providers") or os.environ.get(
+            "UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE"
+        )
+        if custom_provider_lacks_variants(selected.get("model"), providers_path):
+            selected["effort"] = ""
     # The base limit comes from the base agent's transport; another agent's
     # route takes its own matrix limit unless the entry sets one.
     if (

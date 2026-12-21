@@ -1,9 +1,10 @@
 """A bottom-left greedy packing: largest circle first, each at the leftmost (then lowest) place it fits."""
 
 import math
+from collections.abc import Sequence
 
 
-def construct(radii):
+def construct(radii: Sequence[float]) -> list[tuple[float, float]]:
     # EVOLVE-BLOCK-START
     # Every radius is enlarged by this margin while placing, so each gap stays
     # positive after the final check rounds the centres to a 1e-12 grid.

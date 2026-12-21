@@ -52,12 +52,12 @@ Headless-main regression has four native Sol baselines in the 0.2–0.8 band; sy
 fit observations reach 0.9010/0.7831 (one above band). The other four native baselines recheck in band. Diagnosis
 is complete, but a justified versioned information/threading amendment and fresh calibration are needed before
 technique data. Do not silently replace these examples or use held-out data to tune them. Older
-pilot scores below remain historical. See [current status](../docs/project-status.md) and
-[live comparison](../docs/live-headless-regression.md) and [diagnosis](../docs/calibration-diagnosis.md).
+pilot scores below remain historical. See [evidence.md](../docs/evidence.md) and
+[pre-study-readiness-2026-12-20.json](../benchmarks/pre-study-readiness-2026-12-20.json).
 
-The subsequent [completed readiness follow-up](../docs/pre-study-readiness.md) selects prepared **full-fit-v2**:
-all fit observations, fixed per-law restart schedules and explicit one-thread numerical policies. It confirms
-symbolic calibration at 0.5309/0.5814/0.5634 (post-fix 0.4339); the other four selected baselines are also in band.
+The confirmed prepared **full-fit-v2** suite selects all fit observations, fixed per-law restart schedules and explicit
+one-thread numerical policies, confirming symbolic calibration at 0.5309/0.5814/0.5634 (post-fix 0.4339) with the
+other four selected baselines also in band.
 These original example directories remain historical and unchanged. Do not confuse their earlier unamended
 calibration failure with the now-confirmed prepared suite, or infer feature/held-out study authorization.
 

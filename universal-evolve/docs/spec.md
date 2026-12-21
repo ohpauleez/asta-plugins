@@ -2,7 +2,7 @@
 
 Generated from revision 8 of the implementation plan, sections 4–10.
 Contract text is verbatim; repository-relative reference links resolve to the supported immutable pins.
-Source SHA-256: `39d613aea605e29d52c03745b0bb5e20bd0ee27d7a98085934d91d1a7c276e3c`.
+Source SHA-256: `9732c68d85bc51a74874704eb990be3fbc0cbbae30f06d7a1067b21cb5536904`.
 
 **This specification is the target contract, not a claim that every
 capability or evidence obligation has been implemented.** See
@@ -1071,13 +1071,16 @@ agent = "opencode"         # claude | codex | opencode | pi | gemini | cursor | 
 acp_agent = ""             # required for agent = "acp" unless acp_command is set
 acp_command = ""
 model = ""                 # empty uses the Headless or agent default
-effort = "high"            # none | minimal | low | medium | high | xhigh | max | ultra
+effort = "high"            # "" (omit variant) | none | minimal | low | medium | high | xhigh | max | ultra
 mode = "message"           # message | files
 profile = "cooperative"    # cooperative | contained
 billing = "subscription"   # claude/codex only: subscription | api | auto
 timeout = "15m"
 concurrency = 2
 max_prompt_bytes = 0       # 0 = take it from the capability matrix
+response_format = "auto"   # auto (json when output_schema is supported, else fenced) | json | fenced | search-replace
+validation_retries = 0     # opt-in message-mode pre-submission validation retries within attempts_per_packet
+# opencode_providers = "providers.json"       # optional provider-only JSON for custom local OpenCode models
 # docker_image = "registry/image@sha256:..." # optional, contained only; full 64-hex digest
 ```
 
@@ -1188,7 +1191,11 @@ OpenCode's separate title-generation call. This is tool and configuration isolat
 **Attempts and retries:**
 
 - Headless non-zero exits, timeouts and empty final messages are retried, up to `attempts_per_packet`.
-- **Parse failures are not retried.** They are the packet's outcome, so the failure rate stays visible.
+- **Parse failures are not retried by default** (`validation_retries = 0`): they are the packet's outcome, so the
+  failure rate stays visible. When an operator explicitly sets `validation_retries > 0` in message mode, the runner
+  may dry-run structural, region, syntax and public `self_check` validation (under the run's evaluation isolation and
+  frozen minimal environment) before `tell`, record an `attempt_validation_failed` event, and issue a bounded repair
+  attempt within `attempts_per_packet` (still counted in attempts and cost).
 - While a call runs, the runner renews its packet's lease when less than half of `budget.lease` is left.
 - A cancelled call's worker gets SIGTERM and 5 s, longer than the SDK's own 2 s cleanup, before SIGKILL, so the
   SDK can end Headless's separate process group.

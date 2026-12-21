@@ -6,11 +6,10 @@ Implementation date: 2026-12-12. **Implemented, not fully accepted or released.*
 
 The fork/version/adapter references below describe the dated Phase 2 milestone, not the current runtime. Supported
 Headless is now the [pinned upstream main build](headless.md); the old native OpenCode adapter remains removed.
-The [52-cell live regression](live-headless-regression.md) and evaluator-launch repair pass, and the latest local
-suite has 860 passes with six runtime-dependent skips. These ten-proposal cooperative-message cells do not replace
-plan Phase 2.7's >=30-proposal in-session runs in both harnesses or >=50-proposal Claude/cooperative-none and
-OpenCode/contained runs. Portable contained authentication, actual files-mode containment, skipped runtime gates
-and hosted CI remain open. See [project-status.md](project-status.md) for the current checklist and estimate.
+The 52-cell live regression and evaluator-launch repair passed (summarized in [evidence.md](evidence.md)).
+These ten-proposal cooperative-message cells do not replace plan Phase 2.7's >=30-proposal in-session runs in both
+harnesses or >=50-proposal Claude/cooperative-none and OpenCode/contained runs. Portable contained authentication,
+actual files-mode containment, skipped runtime gates and hosted CI remain open; see [evidence.md](evidence.md).
 
 ## Historical Phase 2 evidence
 

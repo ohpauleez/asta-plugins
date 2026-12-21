@@ -150,7 +150,10 @@ def plan(proposer: dict, *, trust_local: bool = False) -> Invocation:
     if mode == "message" and profile == "cooperative":
         docker = False
         if capability.allow_none:
-            allow, output_schema = "none", capability.output_schema
+            allow = "none"
+            output_schema = capability.output_schema and proposer.get(
+                "response_format", "auto"
+            ) in {"auto", "json"}
         else:
             allow = "read-only"
             notes.append(
@@ -272,12 +275,73 @@ def no_tools_environment(base: dict, wrapper: Path) -> dict:
     return env
 
 
+def load_opencode_providers(path: str | Path) -> dict:
+    """Validate and return the ``providers`` map from a provider-only JSON file."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _refuse(f"unreadable_opencode_providers: {exc}")
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"providers"}
+        or not isinstance(data["providers"], dict)
+        or not all(
+            isinstance(key, str) and key and isinstance(val, dict)
+            for key, val in data["providers"].items()
+        )
+    ):
+        _refuse(
+            "invalid_opencode_providers: file must be a JSON object with only a 'providers' map"
+        )
+    return data["providers"]
+
+
+def provider_environment(config: dict, base: dict, wrapper_dir: Path) -> dict:
+    """Wire ``proposer.opencode_providers`` into the real execution & preflight env."""
+    env = dict(base)
+    providers = config.get("opencode_providers")
+    if (
+        not providers
+        or config.get("agent") != "opencode"
+        or config.get("profile") == "contained"
+    ):
+        return env
+    resolved = Path(providers).resolve()
+    load_opencode_providers(resolved)
+    env["UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE"] = str(resolved)
+    if config.get("mode", "message") == "message":
+        current_bin = env.get("OPENCODE_CLI_BIN")
+        wrapper_source = (
+            Path(__file__).resolve().parents[1] / "templates/opencode_no_tools.py"
+        )
+        already_wrapped = False
+        if current_bin:
+            try:
+                already_wrapped = (
+                    Path(current_bin).resolve() == wrapper_source.resolve()
+                    or Path(current_bin).read_bytes() == wrapper_source.read_bytes()
+                )
+            except OSError:
+                already_wrapped = False
+        if not already_wrapped:
+            wrapper_dir.mkdir(parents=True, exist_ok=True)
+            wrapper = wrapper_dir / "opencode-no-tools"
+            wrapper.write_bytes(wrapper_source.read_bytes())
+            wrapper.chmod(0o755)
+            env = no_tools_environment(env, wrapper)
+    return env
+
+
 def prepare_workspace(invocation: Invocation, workspace: Path):
     """Pin what an agent would otherwise take from the user's own configuration."""
     if invocation.agent == "opencode":
         config = workspace / "opencode.json"
         if not config.exists():
-            config.write_text(json.dumps(OPENCODE_WORKSPACE_CONFIG, indent=2) + "\n")
+            content = dict(OPENCODE_WORKSPACE_CONFIG)
+            providers_path = os.environ.get("UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE")
+            if providers_path and invocation.mode == "files" and not invocation.docker:
+                content["providers"] = load_opencode_providers(providers_path)
+            config.write_text(json.dumps(content, indent=2) + "\n")
 
 
 # Headless mounts .config/opencode as a whole. It may contain service credentials,

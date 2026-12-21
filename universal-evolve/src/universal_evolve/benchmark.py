@@ -158,6 +158,9 @@ def manifest(path):
         "order",
         "estimates",
         "feature_study",
+        "response_format",
+        "validation_retries",
+        "opencode_providers",
     }
     if (
         not isinstance(value, dict)
@@ -186,16 +189,37 @@ def manifest(path):
         or value.get("mode", "live") not in {"live", "mock"}
     ):
         raise EvolveError("invalid_benchmark_phase_or_mode", 3)
-    if any(
-        key in value and (not isinstance(value[key], str) or not value[key])
-        for key in (
-            "agent",
-            "effort",
-            "billing",
-            "headless",
-            "work_root",
-            "decisions",
-            "estimates",
+    if (
+        any(
+            key in value and (not isinstance(value[key], str) or not value[key])
+            for key in (
+                "agent",
+                "billing",
+                "headless",
+                "work_root",
+                "decisions",
+                "estimates",
+                "opencode_providers",
+            )
+        )
+        or (
+            "effort" in value
+            and (
+                not isinstance(value["effort"], str)
+                or value["effort"] not in ("", *defaults.EFFORTS)
+            )
+        )
+        or (
+            "response_format" in value
+            and value["response_format"]
+            not in {"auto", "json", "fenced", "search-replace"}
+        )
+        or (
+            "validation_retries" in value
+            and (
+                type(value["validation_retries"]) is not int
+                or value["validation_retries"] < 0
+            )
         )
     ):
         raise EvolveError("invalid_benchmark_setting", 3)
@@ -1974,6 +1998,15 @@ def _run(manifest_path, directory, *, allow_final=False):
             )
             if slot_variable:
                 environment[slots.ENV] = slot_variable
+            if spec.get("opencode_providers"):
+                providers_path = Path(spec["opencode_providers"])
+                if not providers_path.is_absolute():
+                    providers_path = (
+                        Path(manifest_path).parent / providers_path
+                    ).resolve()
+                environment["UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE"] = str(
+                    providers_path
+                )
             if (
                 spec.get("agent", "opencode") == "opencode"
                 and arm["kind"] != "native-files"
@@ -2074,6 +2107,16 @@ def _run(manifest_path, directory, *, allow_final=False):
                     profile,
                     "--concurrency",
                     str(calls),
+                    *(
+                        ["--response-format", spec["response_format"]]
+                        if "response_format" in spec
+                        else []
+                    ),
+                    *(
+                        ["--validation-retries", str(spec["validation_retries"])]
+                        if "validation_retries" in spec
+                        else []
+                    ),
                     *proposer,
                 ]
             else:

@@ -83,13 +83,16 @@ def transport_warning(config, proposer, *, seed_bytes=None):
 
 
 def configure(store, overrides, trust_local, binary, no_cost_limit=False):
+    from .config import custom_provider_lacks_variants
+
     run = store.read()["run"]
     if run.get("import") or run["status"] not in {"active", "draining"}:
         raise EvolveError("run_" + run["status"], 10)
     raw = clone(run["config"])
     raw.pop("engine", None)
     raw["schema"] = "universal-evolve/task/1"
-    if raw["proposer"]["kind"] == "in-session":
+    was_in_session = raw["proposer"]["kind"] == "in-session"
+    if was_in_session:
         # Never pick an unattended agent, model and spend on the operator's behalf.
         if not overrides.get("kind"):
             raise EvolveError(
@@ -99,7 +102,26 @@ def configure(store, overrides, trust_local, binary, no_cost_limit=False):
             )
         if overrides["kind"] == "headless" and overrides.get("mode") is None:
             raw["proposer"]["mode"] = "message"
+    model_changed = overrides.get("model") is not None and overrides.get(
+        "model"
+    ) != raw["proposer"].get("model")
+    providers_changed = overrides.get(
+        "opencode_providers"
+    ) is not None and overrides.get("opencode_providers") != raw["proposer"].get(
+        "opencode_providers"
+    )
     raw["proposer"].update({k: v for k, v in overrides.items() if v is not None})
+    if (
+        overrides.get("effort") is None
+        and (was_in_session or model_changed or providers_changed)
+        and raw["proposer"].get("kind") == "headless"
+        and raw["proposer"].get("agent", "opencode") == "opencode"
+    ):
+        providers_path = raw["proposer"].get("opencode_providers") or os.environ.get(
+            "UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE"
+        )
+        if custom_provider_lacks_variants(raw["proposer"].get("model"), providers_path):
+            raw["proposer"]["effort"] = ""
     config = normalize(raw)
     proposer = config["proposer"]
     if (
@@ -128,8 +150,13 @@ def configure(store, overrides, trust_local, binary, no_cost_limit=False):
     preflight_dir = work / run["id"] / "preflight"
     preflight_dir.mkdir(parents=True, exist_ok=True)
     if proposer["kind"] == "headless":
+        preflight_env = headless.provider_environment(
+            proposer, os.environ, preflight_dir
+        )
         invocation = headless.plan(proposer, trust_local=trust_local)
-        record = headless.preflight(invocation, preflight_dir, binary=binary)
+        record = headless.preflight(
+            invocation, preflight_dir, binary=binary, env=preflight_env
+        )
         # Headless --check detects the client, not a reachable daemon.
         if invocation.docker:
             try:
@@ -357,7 +384,7 @@ def physical_attempt(
     current = store.read()
     workspace = (
         Path(workspace_override)
-        if pid is None
+        if workspace_override is not None
         else Path(current["packets"][pid]["workspace"])
     )
     lease = current["run"]["config"]["budget"]["lease"]
@@ -396,13 +423,20 @@ def physical_attempt(
         try:
             if reason:
                 raise _NoSlot()
+            worker_env = slots.held(
+                headless.strip_harness(os.environ), config.get("model")
+            )
+            if config.get("kind") == "headless":
+                worker_env = headless.provider_environment(
+                    config, worker_env, workspace.parent / "preflight"
+                )
             process = subprocess.Popen(
                 [sys.executable, "-m", "universal_evolve.proposers.worker"],
                 stdin=subprocess.PIPE,
                 stdout=stdout,
                 stderr=stderr,
                 start_new_session=True,
-                env=slots.held(headless.strip_harness(os.environ), config.get("model")),
+                env=worker_env,
             )
             registered = {
                 **owner(),
@@ -515,20 +549,136 @@ def physical_attempt(
     return result
 
 
+def _split_sections(markdown: str) -> list[tuple[str, str]]:
+    """Split a packet into ``(heading, body)`` pairs on top-level ``# `` lines."""
+    sections: list[tuple[str, list[str]]] = []
+    for line in markdown.splitlines(keepends=True):
+        if line.startswith("# "):
+            sections.append((line.strip(), [line]))
+        elif sections:
+            sections[-1][1].append(line)
+        else:
+            sections.append(("", [line]))
+    return [(heading, "".join(lines).rstrip() + "\n") for heading, lines in sections]
+
+
+def _repair_prompt(workspace: Path, previous: bytes, validation: dict, config: dict):
+    """Build a section-aware repair prompt that preserves mandatory sections.
+
+    Never truncates ``# Repair Required``, ``# Objectives``, primary ``# parent``
+    files, or ``# Response``. Returns ``None`` if mandatory sections alone cannot
+    fit ``max_prompt_bytes`` so the caller skips repair cleanly.
+    """
+    from . import defaults
+
+    maximum = config.get("max_prompt_bytes") or defaults.ARGV_PROMPT_BYTES
+    if config.get("kind") == "headless":
+        maximum = headless.plan(config).prompt_bytes
+    original = (workspace / "packet.md").read_text(encoding="utf-8", errors="replace")
+    prev_text = previous.decode("utf-8", errors="replace")
+    error = validation.get("reason") or validation.get("stage") or "validation_failed"
+    repair_section = (
+        "# Repair Required",
+        "# Repair Required\n\n"
+        f"Your previous response failed pre-submission validation (`{validation.get('stage')}`):\n\n"
+        f"```\n{error[:2000]}\n```\n\n"
+        "Fix ONLY this validation/syntax/marker/self-check error and return a complete, "
+        "valid response following the `# Response` format below. Do not report a score.\n",
+    )
+    sections = _split_sections(original)
+    prev_section = (
+        "# Your Previous Response",
+        "# Your Previous Response\n\n" + prev_text.strip() + "\n",
+    )
+
+    def _mandatory(heading: str) -> bool:
+        return heading in {
+            "# Repair Required",
+            "# Objectives",
+            "# Response",
+        } or heading.startswith("# parent ")
+
+    ordered = [repair_section, prev_section, *sections]
+
+    def _render(items: list[tuple[str, str]]) -> str:
+        return "\n".join(body for _, body in items)
+
+    if len(_render(ordered).encode("utf-8")) <= maximum:
+        return _render(ordered)
+
+    # Drop optional sections in reverse priority order (matching §4.4).
+    drop_order = (
+        lambda h: h.startswith(("# Inspiration ", "# Evaluation of inspiration ")),
+        lambda h: h in {"# Run notes", "# Archive summary"},
+        lambda h: h.startswith(("# Context: ", "# Artifact: ")),
+        lambda h: h.startswith(
+            ("# secondary ", "# Evaluation of the secondary parent ")
+        ),
+        lambda h: h.startswith("# Proposal "),
+        lambda h: h.startswith("# Feedback on the parent "),
+        lambda h: h == "# Task",
+    )
+    kept = list(ordered)
+    for predicate in drop_order:
+        if len(_render(kept).encode("utf-8")) <= maximum:
+            return _render(kept)
+        kept = [item for item in kept if _mandatory(item[0]) or not predicate(item[0])]
+
+    # Trim the previous response excerpt to fit remaining space, or drop it.
+    without_prev = [item for item in kept if item[0] != "# Your Previous Response"]
+    base_bytes = len(_render(without_prev).encode("utf-8"))
+    if base_bytes > maximum:
+        return None
+    room = maximum - base_bytes - 128
+    if room > 200:
+        trimmed = prev_text.encode("utf-8")[:room].decode("utf-8", errors="ignore")
+        prev_trimmed = (
+            "# Your Previous Response",
+            "# Your Previous Response (truncated)\n\n" + trimmed + "\n",
+        )
+        candidate_items = [without_prev[0], prev_trimmed, *without_prev[1:]]
+        if len(_render(candidate_items).encode("utf-8")) <= maximum:
+            return _render(candidate_items)
+    return _render(without_prev)
+
+
 def propose(path, pid, config, trust_local, binary, cancel=None):
+    import tempfile
+
     cancel = cancel or threading.Event()
     store = open_run(path)
     config = store.read()["packets"][pid].get("proposer", config)
     try:
         limit = store.read()["run"]["config"]["budget"]["attempts_per_packet"]
+        validation_retries = int(config.get("validation_retries") or 0)
+        repairs = 0
         result = None
+        repair_prompt = None
+        packet_workspace = Path(store.read()["packets"][pid]["workspace"])
         while store.read()["packets"][pid]["attempts"] < limit:
             if cancel.is_set():
                 return
             try:
-                result = physical_attempt(
-                    store, pid, config, trust_local, binary, cancel
-                )
+                if repair_prompt is not None:
+                    with tempfile.TemporaryDirectory(
+                        prefix=f"{pid}-repair-", dir=packet_workspace.parent
+                    ) as tmp_dir:
+                        (Path(tmp_dir) / "packet.md").write_text(
+                            repair_prompt, encoding="utf-8"
+                        )
+                        result = physical_attempt(
+                            store,
+                            pid,
+                            config,
+                            trust_local,
+                            binary,
+                            cancel,
+                            workspace_override=tmp_dir,
+                        )
+                else:
+                    result = physical_attempt(
+                        store, pid, config, trust_local, binary, cancel
+                    )
             except EvolveError:
                 if store.read()["packets"][pid]["outcome"] is not None:
                     return
@@ -539,7 +689,42 @@ def propose(path, pid, config, trust_local, binary, cancel=None):
             packet = store.read()["packets"][pid]
             if packet["outcome"] is not None:
                 return
-            if result["outcome"] == "ok" or not result["retryable"]:
+            if result["outcome"] == "ok":
+                if (
+                    config["mode"] == "message"
+                    and validation_retries > 0
+                    and repairs < validation_retries
+                    and packet["attempts"] < limit
+                    and store.read()["run"]["status"] in {"active", "draining"}
+                ):
+                    raw_msg = response_bytes(result)
+                    checked = engine.validate_submission(
+                        store, pid, message=raw_msg, cancel=cancel
+                    )
+                    if not checked["ok"]:
+                        with store.tx(
+                            "attempt_validation_failed",
+                            {
+                                "packet": pid,
+                                "attempt": result["attempt"],
+                                "stage": checked["stage"],
+                                "reason": (checked.get("reason") or "")[:500],
+                            },
+                        ):
+                            pass
+                        sync(store)
+                        if checked.get("reason") == "self_check_cancelled":
+                            break
+                        next_prompt = _repair_prompt(
+                            packet_workspace, raw_msg, checked, config
+                        )
+                        if next_prompt is None:
+                            break
+                        repairs += 1
+                        repair_prompt = next_prompt
+                        continue
+                break
+            if not result["retryable"]:
                 break
             if store.read()["run"]["status"] not in {"active", "draining"}:
                 break

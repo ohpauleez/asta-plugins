@@ -1,7 +1,7 @@
 """A grid packing: 5 rows of 6 cells, 26 of them used."""
 
 
-def construct():
+def construct() -> list[tuple[float, float, float]]:
     # EVOLVE-BLOCK-START
     radius = 1 / 12 - 1e-9
     circles = []

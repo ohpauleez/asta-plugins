@@ -666,3 +666,599 @@ def test_contained_auth_staging_does_not_copy_settings_or_a_database(
         assert files == [".local/share/opencode/auth.json"]
         assert "AWS_SECRET_ACCESS_KEY" not in env and "OPENCODE_SESSION_ID" not in env
     assert not staged.exists()
+
+
+def test_self_check_validates_structure_markers_syntax_and_public_check(task, tmp_path):
+    # Even without evaluate.self_check, self-check validates markers & syntax.
+    edit_task(task, lambda c: c["evaluate"].pop("self_check", None))
+    path = started(task, tmp_path / "no-pub", kind="in-session")
+    store = open_run(path)
+    try:
+        packet = engine.ask(store)
+        target = Path(packet["workspace"]) / "response/files/solution.py"
+        original = target.read_text()
+        before = store.read()["run"]["launched"]
+
+        # Missing EVOLVE-BLOCK markers.
+        target.write_text("def solve(x):\n    return x\n")
+        res = CliRunner().invoke(cli, ["self-check", str(path), packet["id"], "--json"])
+        assert res.exit_code == 0, res.output
+        out = json.loads(res.output)
+        assert not out["ok"] and out["stage"] == "out_of_region"
+
+        # Python syntax error inside markers.
+        target.write_text(
+            "# EVOLVE-BLOCK-START\ndef solve(x):\n    return (\n# EVOLVE-BLOCK-END\n"
+        )
+        res = CliRunner().invoke(cli, ["self-check", str(path), packet["id"], "--json"])
+        out = json.loads(res.output)
+        assert not out["ok"] and out["stage"] == "syntax"
+        assert "syntax_error" in out["reason"]
+
+        # Valid file passes with zero ranking launches consumed.
+        target.write_text(original)
+        res = CliRunner().invoke(cli, ["self-check", str(path), packet["id"], "--json"])
+        out = json.loads(res.output)
+        assert out["ok"] and out["stage"] == "ok"
+        assert store.read()["run"]["launched"] == before
+    finally:
+        store.close()
+
+    # With evaluate.self_check configured, public check failures are surfaced cleanly.
+    edit_task(
+        task,
+        lambda c: c["evaluate"].update(
+            self_check={
+                "command": [
+                    sys.executable,
+                    "-c",
+                    "import pathlib, sys; "
+                    "src = pathlib.Path(sys.argv[1], 'solution.py').read_text(); "
+                    "sys.exit(0 if 'PASS_MARKER' in src else 2)",
+                    "{candidate}",
+                ]
+            }
+        ),
+    )
+    path2 = started(task, tmp_path / "with-pub", kind="in-session")
+    store2 = open_run(path2)
+    try:
+        packet = engine.ask(store2)
+        target = Path(packet["workspace"]) / "response/files/solution.py"
+        original = target.read_text()
+        res = CliRunner().invoke(
+            cli, ["self-check", str(path2), packet["id"], "--json"]
+        )
+        out = json.loads(res.output)
+        assert not out["ok"] and out["stage"] == "self_check" and out["exit_code"] == 2
+        target.write_text(
+            original.replace(
+                "# EVOLVE-BLOCK-START", "# EVOLVE-BLOCK-START\n# PASS_MARKER"
+            )
+        )
+        res = CliRunner().invoke(
+            cli, ["self-check", str(path2), packet["id"], "--json"]
+        )
+        out = json.loads(res.output)
+        assert out["ok"] and out["stage"] == "ok" and out["exit_code"] == 0
+    finally:
+        store2.close()
+
+
+def test_message_response_formats_fenced_and_search_replace(task, tmp_path):
+    from universal_evolve.proposers import headless
+
+    # Claude disables --output-schema when response_format != json.
+    assert headless.plan({"agent": "claude", "mode": "message"}).output_schema is True
+    assert (
+        headless.plan(
+            {"agent": "claude", "mode": "message", "response_format": "fenced"}
+        ).output_schema
+        is False
+    )
+
+    for fmt, expected in (
+        ("fenced", "```python path=solution.py"),
+        ("search-replace", "<<<<<<< SEARCH"),
+        ("json", "Return only JSON:"),
+    ):
+        run_dir = tmp_path / f"run-{fmt}"
+        engine.start(
+            task,
+            run_dir,
+            work_root=tmp_path / f"work-{fmt}",
+            overrides=(f'proposer.response_format="{fmt}"',),
+        )
+        store = open_run(run_dir)
+        try:
+            pkt = engine.ask(store, mode="message")
+            prompt = (Path(pkt["workspace"]) / "packet.md").read_text()
+            assert expected in prompt
+            if fmt != "json":
+                assert "Return only JSON:" not in prompt
+                assert "EVOLVE-BLOCK-START" in prompt
+        finally:
+            store.close()
+
+
+def test_validation_retries_repairs_json_and_self_check_errors(task, tmp_path):
+    # Configure a public self_check that checks for an undefined name / smoke call.
+    edit_task(
+        task,
+        lambda c: (
+            c["evaluate"].update(
+                self_check={
+                    "command": [
+                        sys.executable,
+                        "-c",
+                        "import pathlib, sys; ns = {}; "
+                        "exec(pathlib.Path(sys.argv[1], 'solution.py').read_text(), ns); "
+                        "ns['transform']([1.0, 2.0])",
+                        "{candidate}",
+                    ]
+                }
+            ),
+            c["budget"].update(proposals=2, evaluations=20, attempts_per_packet=2),
+        ),
+    )
+    seed_code = (task / "seed/solution.py").read_text()
+    # Proposer script: on first call per packet returns a broken reply (packet 1:
+    # malformed JSON; packet 2: valid fenced Python that crashes in self_check with
+    # NameError); on repair prompt, verifies it received the error and returns valid code.
+    counter_file = tmp_path / "calls.txt"
+    good_a = seed_code.replace(
+        "# EVOLVE-BLOCK-START", "# EVOLVE-BLOCK-START\n    # repaired-a"
+    )
+    good_b = seed_code.replace(
+        "# EVOLVE-BLOCK-START", "# EVOLVE-BLOCK-START\n    # repaired-b"
+    )
+    bad_runtime = seed_code.replace(
+        "# EVOLVE-BLOCK-START", "# EVOLVE-BLOCK-START\n    _ = undefined_var_xyz"
+    )
+    script = tmp_path / "propose.py"
+    script.write_text(
+        "import json, pathlib, sys\n"
+        f"counter = pathlib.Path({str(counter_file)!r})\n"
+        "n = int(counter.read_text()) + 1 if counter.exists() else 1\n"
+        "counter.write_text(str(n))\n"
+        "prompt = pathlib.Path(sys.argv[1]).read_text()\n"
+        "if n == 1:\n"
+        '    print(\'{"files":[{"content":"broken" "json","path":"solution.py"}]}\')\n'
+        "elif n == 2:\n"
+        "    assert 'Repair Required' in prompt and 'invalid_json' in prompt, prompt[:400]\n"
+        f"    print('```python path=solution.py\\n' + {good_a!r} + '\\n```')\n"
+        "elif n == 3:\n"
+        f"    print('```python path=solution.py\\n' + {bad_runtime!r} + '\\n```')\n"
+        "else:\n"
+        "    assert 'Repair Required' in prompt and 'undefined_var_xyz' in prompt, prompt[:400]\n"
+        f"    print('```python path=solution.py\\n' + {good_b!r} + '\\n```')\n"
+    )
+    run_dir = tmp_path / "run-repair"
+    engine.start(task, run_dir, work_root=tmp_path / "work-repair")
+    status = runner.run(
+        run_dir,
+        overrides={
+            "kind": "command",
+            "command": [sys.executable, str(script), "{workspace}/packet.md"],
+            "mode": "message",
+            "concurrency": 1,
+            "response_format": "fenced",
+            "validation_retries": 1,
+        },
+    )
+    assert status["status"] == "stopped"
+    assert status["funnel"]["proposer_attempts"] == 4
+    assert status["funnel"]["admitted"] == 3  # seed + 2 repaired proposals
+    assert status["funnel"]["parse_failed"] == 0
+    store = open_run(run_dir)
+    try:
+        events = store.events()
+        val_fails = [e for e in events if e["type"] == "attempt_validation_failed"]
+        assert [e["data"]["stage"] for e in val_fails] == ["parse_failed", "self_check"]
+        assert replay(events) == store.read()
+    finally:
+        store.close()
+
+    # Default validation_retries=0 preserves §7.3 (parse failures are not retried).
+    counter_file.unlink()
+    run_default = tmp_path / "run-default"
+    engine.start(
+        task,
+        run_default,
+        work_root=tmp_path / "work-default",
+        overrides=("budget.proposals=1",),
+    )
+    status_default = runner.run(
+        run_default,
+        overrides={
+            "kind": "command",
+            "command": [sys.executable, str(script), "{workspace}/packet.md"],
+            "mode": "message",
+            "concurrency": 1,
+        },
+    )
+    assert status_default["funnel"]["proposer_attempts"] == 1
+    assert status_default["funnel"]["parse_failed"] == 1
+
+
+def test_auto_response_format_custom_provider_effort_and_functional_dup_note(
+    task, tmp_path
+):
+    from universal_evolve import benchmark, packets
+    from universal_evolve.config import custom_provider_lacks_variants, load
+
+    # Item 1: auto selects fenced for OpenCode (no output_schema), json for Claude/in-session.
+    _, cfg_oc = load(
+        task,
+        (
+            'proposer.kind="headless"',
+            'proposer.agent="opencode"',
+            'proposer.mode="message"',
+        ),
+    )
+    _, cfg_cl = load(
+        task,
+        (
+            'proposer.kind="headless"',
+            'proposer.agent="claude"',
+            'proposer.mode="message"',
+        ),
+    )
+    _, cfg_in = load(task)
+    assert packets._effective_response_format(cfg_oc) == "fenced"
+    assert packets._effective_response_format(cfg_cl) == "json"
+    assert packets._effective_response_format(cfg_in) == "json"
+
+    # Item 4: custom providers without variants default effort to "" instead of "high".
+    providers = tmp_path / "providers.json"
+    providers.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "lemonade": {
+                        "models": {
+                            "local-4b": {"capabilities": {"tools": True}},
+                            "local-with-variants": {
+                                "variants": [{"id": "high"}],
+                            },
+                        }
+                    }
+                }
+            }
+        )
+    )
+    assert custom_provider_lacks_variants("lemonade/local-4b", str(providers))
+    assert not custom_provider_lacks_variants(
+        "lemonade/local-with-variants", str(providers)
+    )
+    assert not custom_provider_lacks_variants(
+        "github-copilot/gpt-6.1-sol", str(providers)
+    )
+
+    # Item 3: benchmark manifest accepts response_format, validation_retries, opencode_providers.
+    mf = tmp_path / "manifest.json"
+    mf.write_text(
+        dumps(
+            {
+                "schema": "universal-evolve/benchmark/1",
+                "mode": "live",
+                "authorize": False,
+                "replicates": 1,
+                "proposals": 2,
+                "cost_usd": 1,
+                "model": "lemonade/local-4b",
+                "effort": "",
+                "response_format": "fenced",
+                "validation_retries": 1,
+                "opencode_providers": str(providers),
+                "work_root": str(tmp_path / "work"),
+                "tasks": [{"name": "t", "path": str(task)}],
+                "arms": [{"name": "native", "kind": "native-message"}],
+            }
+        )
+    )
+    loaded = benchmark.manifest(mf)
+    assert loaded["response_format"] == "fenced"
+    assert loaded["validation_retries"] == 1
+    assert loaded["opencode_providers"] == str(providers)
+
+    # Item 5: packets.assessment surfaces functional_duplicate_of.
+    note = packets.assessment(
+        {
+            "score": 0.5,
+            "outcome": "admitted",
+            "metrics": {},
+            "functional_duplicate_of": "c-000001",
+            "feedback": "ok",
+        },
+        cfg_in,
+    )
+    assert "functional duplicate of c-000001" in note
+
+
+def test_self_check_honors_contained_isolation_minimal_env_and_restored_snapshot(
+    task, tmp_path, monkeypatch
+):
+    import shutil as _shutil
+
+    monkeypatch.setenv("UE_HOST_SECRET_CANARY", "DO_NOT_LEAK")
+    # Put a secret file in the task directory outside self_check.py.
+    secret = task / "eval/secret/canary.txt"
+    secret.parent.mkdir(parents=True, exist_ok=True)
+    secret.write_text("HIDDEN_TARGET")
+    # Add a protected constant outside EVOLVE-BLOCK in the seed.
+    seed_file = task / "seed/solution.py"
+    seed_file.write_text("PROTECTED_CONST = 42\n" + seed_file.read_text())
+    # Self-check verifies: (1) protected constant is present (post-restoration parity),
+    # (2) host secret env var is NOT inherited, and (3) secret file is unreadable when contained.
+    checker = task / "self_check.py"
+    checker.write_text(
+        "import importlib.util, os, pathlib, sys\n"
+        "assert 'UE_HOST_SECRET_CANARY' not in os.environ, 'host env leaked'\n"
+        "spec = importlib.util.spec_from_file_location('sol', pathlib.Path(sys.argv[1]) / 'solution.py')\n"
+        "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)\n"
+        "assert getattr(mod, 'PROTECTED_CONST', None) == 42, 'unrestored workspace used'\n"
+        "if os.environ.get('UE_EXPECT_CONTAINED') == '1':\n"
+        "    assert not (pathlib.Path(sys.argv[2]) / 'eval/secret/canary.txt').exists(), 'secret mounted'\n"
+    )
+    edit_task(
+        task,
+        lambda c: c["evaluate"].update(
+            self_check={
+                "command": [
+                    sys.executable if not _shutil.which("bwrap") else "python3",
+                    "-I",
+                    "{task}/self_check.py",
+                    "{candidate}",
+                    "{task}",
+                ],
+                "timeout": "15s",
+            }
+        ),
+    )
+    # Cooperative: no host secret env, and files-mode checks post-restoration bytes (#1, #5).
+    run_coop = tmp_path / "run-coop"
+    engine.start(task, run_coop, work_root=tmp_path / "work-coop")
+    store = open_run(run_coop)
+    try:
+        pkt = engine.ask(store)
+        ws_file = Path(pkt["workspace"]) / "response/files/solution.py"
+        # Delete the protected constant in the mutable workspace; restoration puts it back.
+        ws_file.write_text(ws_file.read_text().replace("PROTECTED_CONST = 42\n", ""))
+        checked = engine.validate_submission(store, pkt["id"])
+        assert checked["ok"] and checked["restored_outside_regions"], checked
+    finally:
+        store.close()
+
+    # Contained (bubblewrap): self_check runs inside bwrap and cannot see eval/secret (#1).
+    if _shutil.which("bwrap"):
+        edit_task(
+            task,
+            lambda c: (
+                c["evaluate"].setdefault("env", {}).update(UE_EXPECT_CONTAINED="1")
+            ),
+        )
+        run_bwrap = tmp_path / "run-bwrap"
+        engine.start(
+            task,
+            run_bwrap,
+            work_root=tmp_path / "work-bwrap",
+            overrides=('evaluation.profile="contained"', 'evaluation.runtime="bwrap"'),
+        )
+        store_b = open_run(run_bwrap)
+        try:
+            pkt = engine.ask(store_b, mode="message")
+            msg = (
+                "```python path=solution.py\n"
+                + (task / "seed/solution.py").read_text()
+                + "\n```"
+            ).encode()
+            checked = engine.validate_submission(store_b, pkt["id"], message=msg)
+            assert checked["ok"], checked
+        finally:
+            store_b.close()
+
+
+def test_self_check_cancellation_and_registration_cleanup(task, tmp_path):
+    edit_task(
+        task,
+        lambda c: c["evaluate"].update(
+            self_check={
+                "command": [sys.executable, "-c", "import time; time.sleep(30)"],
+                "timeout": "30s",
+            }
+        ),
+    )
+    run_dir = tmp_path / "run-cancel"
+    engine.start(task, run_dir, work_root=tmp_path / "work-cancel")
+    store = open_run(run_dir)
+    try:
+        pkt = engine.ask(store)
+        cancel = threading.Event()
+        timer = threading.Timer(0.4, cancel.set)
+        timer.start()
+        t0 = time.monotonic()
+        try:
+            checked = engine.validate_submission(store, pkt["id"], cancel=cancel)
+        finally:
+            timer.cancel()
+        assert time.monotonic() - t0 < 5.0
+        assert not checked["ok"] and checked["reason"] == "self_check_cancelled"
+        assert not (store.read()["run"].get("self_checks") or {})
+    finally:
+        store.close()
+
+
+def test_opencode_providers_wired_into_ordinary_run_and_effort_normalization(
+    task, tmp_path
+):
+    from universal_evolve import techniques
+    from universal_evolve.config import load
+    from universal_evolve.proposers import headless
+
+    providers = tmp_path / "providers.json"
+    providers.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "lemonade": {
+                        "package": "aisdk:@ai-sdk/openai-compatible",
+                        "settings": {"baseURL": "http://127.0.0.1:13305/v1"},
+                        "models": {"local-4b": {"capabilities": {"tools": True}}},
+                    }
+                }
+            }
+        )
+    )
+    # #3: headless task omitting effort normalizes to effort="" for variantless custom provider.
+    edit_task(
+        task,
+        lambda c: c.update(
+            proposer={
+                "kind": "headless",
+                "agent": "opencode",
+                "model": "lemonade/local-4b",
+                "opencode_providers": str(providers),
+            }
+        ),
+    )
+    _, cfg = load(task)
+    assert cfg["proposer"]["effort"] == ""
+
+    # Tier pointing to the same variantless custom provider also omits #high.
+    tier_route = techniques.resolve(
+        {
+            "agent": "opencode",
+            "model": "github-copilot/gpt-6.1-sol",
+            "effort": "high",
+            "opencode_providers": str(providers),
+        },
+        {"name": "local", "operators": ["fix"], "model": "lemonade/local-4b"},
+    )
+    assert tier_route["effort"] == ""
+
+    # #2: provider_environment wires opencode-no-tools wrapper automatically in message mode.
+    env = headless.provider_environment(
+        cfg["proposer"], {"PATH": os.environ.get("PATH", "")}, tmp_path / "wrap"
+    )
+    assert env["UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE"] == str(providers.resolve())
+    assert Path(env["OPENCODE_CLI_BIN"]).name == "opencode-no-tools"
+
+    # In files mode, prepare_workspace merges providers into workspace/opencode.json.
+    ws = tmp_path / "files-ws"
+    ws.mkdir()
+    inv = headless.plan(
+        {
+            "agent": "opencode",
+            "model": "lemonade/local-4b",
+            "mode": "files",
+            "profile": "cooperative",
+        },
+        trust_local=True,
+    )
+    old_var = os.environ.get("UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE")
+    os.environ["UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE"] = str(providers.resolve())
+    try:
+        headless.prepare_workspace(inv, ws)
+    finally:
+        if old_var is None:
+            os.environ.pop("UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE", None)
+        else:
+            os.environ["UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE"] = old_var
+    ws_cfg = json.loads((ws / "opencode.json").read_text())
+    assert "lemonade" in ws_cfg.get("providers", {})
+
+
+def test_fenced_and_search_replace_summaries_repair_budgeting_and_recursion_error(
+    task, tmp_path
+):
+    from universal_evolve import responses
+
+    parent = {"solution.py": (task / "seed/solution.py").read_bytes()}
+    # #6: fenced and SEARCH/REPLACE preserve prose summaries.
+    fenced_msg = (
+        "Replaced identity transform with squaring.\n\n"
+        "```python path=solution.py\n"
+        + parent["solution.py"]
+        .decode()
+        .replace("list(values)", "[x * x for x in values]")
+        + "\n```\n"
+    ).encode()
+    _, summary = responses.parse(fenced_msg, parent)
+    assert summary == "Replaced identity transform with squaring."
+
+    sr_msg = (
+        b"Targeted diff to square each element.\n\n"
+        b"solution.py\n"
+        b"<<<<<<< SEARCH\n"
+        b"    return list(values)\n"
+        b"=======\n"
+        b"    return [x * x for x in values]\n"
+        b">>>>>>> REPLACE\n"
+    )
+    _, sr_summary = responses.parse(sr_msg, parent)
+    assert sr_summary == "Targeted diff to square each element."
+
+    # #8: deeply nested expression triggers RecursionError in compile() and is caught cleanly.
+    deep = b"x = " + b"1+" * 10000 + b"1\n"
+    err = responses.check_syntax({"solution.py": deep}, "python")
+    assert err and "syntax_error" in err
+
+    # #7: _repair_prompt preserves mandatory sections and refuses when they cannot fit.
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "packet.md").write_text(
+        "# Proposal p-000001\nIntro\n\n"
+        "# Objectives\nObj A and Obj B\n\n"
+        "# Task\n" + ("T" * 1000) + "\n\n"
+        "# Inspiration c-000002: solution.py\n" + ("I" * 2000) + "\n\n"
+        "# parent c-000001: solution.py\ndef transform(values):\n    return values\n\n"
+        "# Response\nReturn fenced code.\n"
+    )
+    repaired = runner._repair_prompt(
+        ws,
+        b"P" * 2000,
+        {"stage": "parse_failed", "reason": "bad syntax"},
+        {"kind": "command", "max_prompt_bytes": 1200},
+    )
+    assert repaired is not None
+    assert "# Repair Required" in repaired
+    assert "# Objectives" in repaired
+    assert "# parent c-000001: solution.py" in repaired
+    assert "# Response" in repaired
+    assert "# Inspiration" not in repaired
+    assert len(repaired.encode()) <= 1200
+
+    # Refuses cleanly when mandatory sections alone exceed max_prompt_bytes.
+    assert (
+        runner._repair_prompt(
+            ws,
+            b"bad",
+            {"stage": "parse_failed", "reason": "bad"},
+            {"kind": "command", "max_prompt_bytes": 100},
+        )
+        is None
+    )
+
+
+def test_self_check_file_is_frozen_and_included_in_task_provenance(task, tmp_path):
+    from universal_evolve import provenance
+
+    before = provenance.task_artifact(task)
+    assert "self_check.py" in before["files"]
+    run_dir = tmp_path / "run-frozen"
+    engine.start(task, run_dir, work_root=tmp_path / "work-frozen")
+    assert (run_dir / "task/self_check.py").exists()
+
+    # Mutating the original task/self_check.py changes provenance, NOT the frozen run copy.
+    (task / "self_check.py").write_text("raise SystemExit('mutated')\n")
+    after = provenance.task_artifact(task)
+    assert after["sha256"] != before["sha256"]
+
+    store = open_run(run_dir)
+    try:
+        pkt = engine.ask(store)
+        checked = engine.validate_submission(store, pkt["id"])
+        assert checked["ok"], checked
+    finally:
+        store.close()

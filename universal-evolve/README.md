@@ -23,8 +23,8 @@ repository.
 
 ## Status
 
-**2026-12-20: Phases 0–3 functionality is largely implemented; not released, not fully accepted, and not
-security-certified.** See [current project status and estimates](docs/project-status.md) for the remaining work.
+**2026-12-21: Phases 0–4 functionality is implemented; not released, not fully accepted, and not
+security-certified.** See [docs/evidence.md](docs/evidence.md) for current conclusions and remaining release gates.
 
 What works:
 
@@ -51,27 +51,17 @@ What works:
   outputs are gates/metrics, never fitness;
 - manifest-driven development comparisons with cost accounting and pre-registered adoption analysis.
 
-Experimental techniques remain off until the registered feature-default study supports adoption. The current
-study uses §17.6's fractional-factorial/configuration/multi-objective design, not five replicates of every
-one-at-a-time technique; the separate `benchmark adopt` rule still requires five paired replicates. The latest
-52-cell comparisons are exploratory and do not establish adoption. `strip-packing-75` is the fifth adoption task;
-the original native symbolic regression missed calibration (Sol π ≈ 0.074). The subsequent explicitly amended
-full-fit-v2 suite now confirms calibration on this runtime; original examples and diagnostic records remain preserved.
-See [completed pre-study readiness](docs/pre-study-readiness.md) for the decision guards, fixed-fitting/threading
-policies, current baselines, technical-path checks and remaining study authorization/resource gates.
-The feature-default and locked final matrices have not been authorized or run. See [project-status.md](docs/project-status.md)
-and [benchmarks/](benchmarks/README.md). Older [phase3.md](docs/phase3.md) results retain their historical context.
+Experimental techniques remain off: the 192-cell Sol §17.6 feature-default study completed 185/192 cells
+($136.09 observed, 0 unknown usage) with no v1 feature passing adoption; all v0 defaults remain unchanged.
+See [docs/evidence.md](docs/evidence.md), [docs/phase3.md](docs/phase3.md), and
+[benchmarks/pre-study-readiness-2026-12-20.json](benchmarks/pre-study-readiness-2026-12-20.json) for details.
+The locked final matrix has not been authorized or run.
 
-The defects found by the reviews of Phases 0, 2 and 3, and by the development matrix, have been fixed (plan
-revisions 4–7). [docs/evidence.md](docs/evidence.md)
+The defects found by the reviews of Phases 0, 2, 3, and 4 have been fixed. [docs/evidence.md](docs/evidence.md)
 records what has been tested, and what still blocks a release.
 
-A [live Headless-main regression](docs/live-headless-regression.md) completed all 52 selected comparison cells
-(Luna and repaired Sol, native/OpenEvolve/Shinka where supported), with complete histories and no cross-arm scoring
-identity mismatches. It also passed Gemini judge controls/traps. The first Sol attempt exposed a threaded evaluator
-launch stall; resource limits now run inside the trusted registration gate instead of Python preexec_fn, and the
-repaired cohort completed. These are one-replicate exploratory results, not full phase acceptance or a superiority
-claim; historical missing-cost attempts remain explicit.
+Earlier live regressions (52 Luna + repaired Sol comparison cells) and the 2026-12-21 local-model evaluation
+(`DR-Tulu2-4B`) are summarized in [docs/evidence.md](docs/evidence.md).
 
 ## Quick start
 
@@ -184,18 +174,13 @@ service may not see this process's `/tmp`.
 
 | Document | Contents |
 |---|---|
-| [docs/project-status.md](docs/project-status.md) | Current state, remaining gates, calibration and feature-study time estimates |
-| [docs/cleanup-status.md](docs/cleanup-status.md) | Initial-readiness cleanup, audited local Headless patch, judge update and explicitly deferred gates |
-| [docs/pre-study-readiness.md](docs/pre-study-readiness.md) | Fail-closed decision guards, complete provenance, explicit task policies and follow-up readiness checks |
-| [benchmarks/pre-study-readiness-2026-12-20.json](benchmarks/pre-study-readiness-2026-12-20.json) | Completed follow-up calibration, technical/resource evidence and cumulative accounting |
-| [docs/calibration-diagnosis.md](docs/calibration-diagnosis.md) | Fixed-seed evaluator/fitting analysis, fresh symbolic diagnostics and strip-packing resource findings |
-| [benchmarks/calibration-diagnosis-2026-12-20.json](benchmarks/calibration-diagnosis-2026-12-20.json) | Compact completed diagnostic results, model-call counts and accounting |
-| [docs/live-headless-regression.md](docs/live-headless-regression.md) | Completed Luna/repaired Sol comparisons, judge checks, cost and launch repair |
+| [docs/evidence.md](docs/evidence.md) | Current conclusions, test/study evidence, and remaining release blockers |
+| [docs/headless.md](docs/headless.md) | Pinned Headless SDK/CLI installation, OpenCode no-tools wrapper, and custom local providers |
 | [docs/integration.md](docs/integration.md) | Writing tasks and evaluators, driving a search, reading results |
-| [docs/headless.md](docs/headless.md) | Pinned SDK/CLI installation, wrapper migration and zero-spend checks |
 | [docs/cli.md](docs/cli.md) | Command reference and exit codes |
 | [docs/spec.md](docs/spec.md) | The normative formats and protocols (generated from the plan; the target, not a status report) |
-| [docs/evidence.md](docs/evidence.md) | What has been tested, and the remaining release blockers |
+| [docs/phase2.md](docs/phase2.md) / [docs/phase3.md](docs/phase3.md) | Historical Phase 2 and Phase 3 milestone summaries |
+| [benchmarks/pre-study-readiness-2026-12-20.json](benchmarks/pre-study-readiness-2026-12-20.json) | Calibration confirmation, technical/resource evidence, and accounting snapshot |
 | [examples/README.md](examples/README.md) | The example tasks, their controls and their limits |
 | [docs/openevolve-comparison.md](docs/openevolve-comparison.md) | The Phase 1.5 live smoke, and a first comparison with OpenEvolve |
 | [tla/README.md](tla/README.md) | The TLA+ model of the run protocol |

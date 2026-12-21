@@ -24,6 +24,75 @@ A copy of a candidate that was already evaluated is a duplicate and uses up the 
 PEER_FEEDBACK_CHARS = 1000
 
 
+def _effective_response_format(config):
+    """Resolve ``response_format`` (``auto`` uses JSON only when schema-enforced or non-Headless)."""
+    proposer = config.get("proposer", {})
+    fmt = proposer.get("response_format") or "auto"
+    if fmt != "auto":
+        return fmt
+    if proposer.get("kind") == "headless":
+        from .proposers import headless
+
+        try:
+            if not headless.plan(proposer).output_schema:
+                return "fenced"
+        except EvolveError:
+            pass
+    return "json"
+
+
+def _message_response_contract(config, operator):
+    """Message-mode response instructions matching ``responses.parse`` (§4.5)."""
+    candidate = config["candidate"]
+    paths = candidate["paths"]
+    language = candidate.get("language", "text")
+    fmt = _effective_response_format(config)
+    marker_hint = ""
+    if candidate["editable"] == "evolve-block":
+        from .config import COMMENTS
+
+        prefix = COMMENTS.get(language, "#")
+        marker_hint = (
+            f" Keep the exact `{prefix} EVOLVE-BLOCK-START` and "
+            f"`{prefix} EVOLVE-BLOCK-END` marker lines verbatim."
+        )
+    if fmt == "search-replace" and operator in {"diff", "fix"}:
+        example = "\n".join(
+            f"{path}\n<<<<<<< SEARCH\n<exact existing lines>\n=======\n<replacement lines>\n>>>>>>> REPLACE"
+            for path in paths
+        )
+        return (
+            "# Response\n"
+            "Return SEARCH/REPLACE blocks (do not wrap them in JSON). "
+            "Each SEARCH block must match the parent file exactly once:"
+            + marker_hint
+            + "\n\n"
+            + example
+        )
+    if fmt in {"fenced", "search-replace"}:
+        blocks = "\n\n".join(
+            f"```{language} path={path}\n<complete updated file>\n```" for path in paths
+        )
+        return (
+            "# Response\n"
+            "Write a short plain-text summary followed by one fenced code block per "
+            "candidate path (do not wrap files in JSON). Include every candidate path "
+            "and use all required interfaces." + marker_hint + "\n\n" + blocks
+        )
+    return (
+        "# Response\nReturn only JSON: "
+        + dumps(
+            {
+                "schema": "universal-evolve/response/1",
+                "summary": "...",
+                "files": [{"path": path, "content": "complete file"} for path in paths],
+            }
+        )
+        + ". Include every candidate path and use all required interfaces."
+        + marker_hint
+    )
+
+
 def visible(candidate, config):
     metrics = candidate.get("metrics", {})
     allowed = config["context"]["visible_metrics"]
@@ -61,6 +130,12 @@ def assessment(candidate, config, *, feedback_chars=None, objective_values=True)
             + "."
         )
     lines.append("Visible metrics: " + dumps(visible(candidate, config)))
+    if candidate.get("functional_duplicate_of"):
+        lines.append(
+            "Behaviour note: functional duplicate of "
+            + candidate["functional_duplicate_of"]
+            + "; propose a structurally distinct approach."
+        )
     feedback = candidate.get("feedback") or ""
     if feedback_chars is not None and len(feedback) > feedback_chars:
         feedback = (feedback[:feedback_chars] + " [feedback truncated]").lstrip()
@@ -256,18 +331,7 @@ def render(
             chunks += [
                 f"# Feedback on the parent {primary['id']}",
                 feedback,
-                "# Response\nReturn only JSON: "
-                + dumps(
-                    {
-                        "schema": "universal-evolve/response/1",
-                        "summary": "...",
-                        "files": [
-                            {"path": path, "content": "complete file"}
-                            for path in config["candidate"]["paths"]
-                        ],
-                    }
-                )
-                + ". Include every candidate path and use all required interfaces.",
+                _message_response_contract(config, decision["operator"]),
             ]
         else:
             chunks += [

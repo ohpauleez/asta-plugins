@@ -1,31 +1,34 @@
-schema = "universal-evolve/task/1"
+"schema" = "universal-evolve/task/1"
 
-[task]
-name = "k-module-6x6"
-description = "task.md"
-objective = "maximize"
-target = 1.0
-tags = ["deceptive", "development-only"]
+["task"]
+"name" = "k-module-6x6"
+"description" = "task.md"
+"objective" = "maximize"
+"target" = 1.0
+"tags" = ["deceptive", "development-only"]
 
-[candidate]
-kind = "file"
-root = "seed"
-paths = ["pipeline.py"]
-language = "python"
-editable = "evolve-block"
+["candidate"]
+"kind" = "file"
+"root" = "seed"
+"paths" = ["pipeline.py"]
+"language" = "python"
+"editable" = "evolve-block"
 
-# The target lives in eval/secret/, which execute never sees. Run it contained.
-[evaluate]
-execute = ["python3", "-I", "{task}/eval/execute.py"]
-score = ["python3", "-I", "{task}/eval/score.py"]
-inputs = ["eval/*.py", "eval/secret/target.json"]
-execute_inputs = ["eval/execute.py", "eval/worker.py", "eval/problem.py"]
-timeout = "10s"
+["evaluate"]
+"execute" = ["python3", "-I", "{task}/eval/execute.py"]
+"score" = ["python3", "-I", "{task}/eval/score.py"]
+"inputs" = ["eval/*.py", "eval/secret/target.json"]
+"execute_inputs" = ["eval/execute.py", "eval/worker.py", "eval/problem.py"]
+"timeout" = "10s"
 
-[evaluation]
-profile = "contained"
+["evaluate"."self_check"]
+"command" = ["python3", "-I", "{task}/self_check.py", "{candidate}"]
+"timeout" = "15s"
 
-[budget]
-proposals = 100
-evaluations = 400
-final_evaluations = 0
+["evaluation"]
+"profile" = "contained"
+
+["budget"]
+"proposals" = 100
+"evaluations" = 400
+"final_evaluations" = 0

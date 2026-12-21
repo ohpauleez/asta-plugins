@@ -232,6 +232,76 @@ def test_terminating_the_wrapper_group_leaves_no_server(opencode, provider, tmp_
     assert not survivors(env["HOME"])
 
 
+def test_wrapper_loads_explicit_providers_file_without_leaking_tools_or_mcp(
+    opencode, provider, tmp_path
+):
+    port, captured, _ = provider
+    env, work, started = isolated(tmp_path, port)
+    # Simulate Headless overwriting OPENCODE_CONFIG_CONTENT with only permissions/policies
+    # (no providers), supplying the local custom provider via the providers file instead.
+    providers_file = tmp_path / "providers.json"
+    providers_file.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "ue-local": {
+                        "package": "@opencode/ai/providers/openai-compatible",
+                        "settings": {
+                            "baseURL": f"http://127.0.0.1:{port}/v1",
+                            "apiKey": "test-only",
+                        },
+                        "models": {"local-4b": {"capabilities": {"tools": True}}},
+                    }
+                }
+            }
+        )
+    )
+    env["OPENCODE_CONFIG_CONTENT"] = json.dumps(
+        {"policies": [{"action": "tool.use", "resource": "read:*", "effect": "allow"}]}
+    )
+    env["UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE"] = str(providers_file)
+    result = run([sys.executable, str(WRAPPER)], env, work, model="ue-local/local-4b")
+    assert len(captured) == 1, (result.stdout + result.stderr)[-2000:]
+    assert not captured[0].get("tools")
+    assert CANARY not in json.dumps(captured[0])
+    assert not started.exists()
+
+
+def test_wrapper_refuses_providers_file_with_non_provider_keys(
+    opencode, provider, tmp_path
+):
+    port, captured, _ = provider
+    env, work, _ = isolated(tmp_path, port)
+    bad_file = tmp_path / "bad-providers.json"
+    bad_file.write_text(json.dumps({"providers": {}, "mcp": {"servers": {}}}))
+    env["UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE"] = str(bad_file)
+    sys.path.insert(0, str(WRAPPER.parent))
+    try:
+        from opencode_no_tools import REFUSED
+    finally:
+        sys.path.remove(str(WRAPPER.parent))
+    result = run([sys.executable, str(WRAPPER)], env, work)
+    assert result.returncode == REFUSED and not captured
+    assert "Refused before model dispatch" in result.stdout
+
+
+def test_wrapper_refuses_unsupported_model_variant_before_dispatch(
+    opencode, provider, tmp_path
+):
+    port, captured, _ = provider
+    env, work, _ = isolated(tmp_path, port)
+    sys.path.insert(0, str(WRAPPER.parent))
+    try:
+        from opencode_no_tools import REFUSED
+    finally:
+        sys.path.remove(str(WRAPPER.parent))
+    result = run(
+        [sys.executable, str(WRAPPER)], env, work, model="ue-test/capture#ultra"
+    )
+    assert result.returncode == REFUSED and not captured
+    assert "Model variant unavailable: ue-test/capture#ultra" in result.stdout
+
+
 def survivors(home):
     """Processes still running with this test's isolated HOME."""
     marker = b"\0HOME=" + home.encode() + b"\0"

@@ -43,6 +43,7 @@ from .store import (
     emit,
     extend_limits,
     maintenance,
+    owner,
     packet_outcome,
     refuse_unless_active,
     request_drain,
@@ -390,6 +391,7 @@ def start(
     ]
     if len(roots) > 17:
         raise EvolveError("too_many_seeds")
+    final_root = None
     if "final" in config:
         final_root = (task / config["final"]["dir"]).resolve()
         if not final_root.is_dir():
@@ -458,6 +460,10 @@ def start(
     }
     for path in config["context"]["files"]:
         frozen[path] = read_regular(task, path, 16 * 1024**2)
+    for rel, source in configuration.self_check_files(task, config).items():
+        if final_root is not None and source.resolve().is_relative_to(final_root):
+            raise EvolveError("final_directory_in_self_check")
+        frozen[rel] = read_regular(task, rel, 16 * 1024**2)
     for content in frozen.values():
         text(content)
     store = _create_run(
@@ -795,6 +801,257 @@ def read_response(workspace: Path, paths: list[str], limit: int):
         finally:
             os.close(response)
     return child, summary, extras
+
+
+def validate_submission(
+    store,
+    pid,
+    *,
+    message=None,
+    run_public_check=True,
+    cancel=None,
+):
+    """Dry-run structural, region, syntax and optional public self-check validation.
+
+    Always checks the exact post-application bytes ``tell`` would evaluate, runs
+    any executable ``evaluate.self_check`` through the engine's own sandbox,
+    frozen minimal environment, process registration, cancellation polling, and
+    streaming output cap. Never commits ``tell``, never touches hidden/development
+    evaluator data, and never supplies a ranking score (§0 Goal 5, §7.2).
+    """
+    import math
+    import secrets
+    import tempfile
+
+    state = store.read()
+    packet = state["packets"].get(pid)
+    if not packet or packet["state"] != "leased":
+        raise EvolveError("lease_not_held", 11)
+    config = state["run"]["config"]
+    parent = candidate_files(store, packet["parents"][0])
+    try:
+        if message is not None:
+            child, _ = responses.parse(message, parent)
+        else:
+            child, _, _ = read_response(
+                Path(packet["workspace"]),
+                list(parent),
+                config["candidate"]["max_bytes"],
+            )
+        child, restored = responses.apply(parent, child, config)
+    except EvolveError as exc:
+        return {
+            "packet": pid,
+            "ok": False,
+            "stage": _classify(exc.reason),
+            "reason": exc.reason,
+            "restored_outside_regions": False,
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": exc.reason,
+        }
+    syntax_error = responses.check_syntax(child, config["candidate"]["language"])
+    if syntax_error:
+        return {
+            "packet": pid,
+            "ok": False,
+            "stage": "syntax",
+            "reason": syntax_error,
+            "restored_outside_regions": restored,
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": syntax_error,
+        }
+    check = config["evaluate"].get("self_check")
+    proposer_profile = (
+        packet.get("proposer", {}).get("profile", "cooperative")
+        if packet.get("managed")
+        else "cooperative"
+    )
+    if not run_public_check or not check or proposer_profile != "cooperative":
+        return {
+            "packet": pid,
+            "ok": True,
+            "stage": "ok",
+            "reason": None,
+            "restored_outside_regions": restored,
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "",
+        }
+    frozen_task = (store.path / "task").resolve()
+    check_files = configuration.self_check_files(frozen_task, config)
+    timeout_s = duration(check.get("timeout", "30s"))
+    spec = {
+        **config["evaluate"],
+        "timeout": check.get("timeout", "30s"),
+        "limits": {
+            **config["evaluate"]["limits"],
+            "cpu_seconds": max(1, math.ceil(2 * timeout_s)),
+        },
+    }
+    check_id = f"sc-{pid}-{secrets.token_hex(4)}"
+    with tempfile.TemporaryDirectory(prefix="ue-self-check-") as scratch:
+        root = Path(scratch)
+        candidate_dir = root / "candidate"
+        work_scratch = root / "scratch"
+        logs_dir = root / "logs"
+        work_scratch.mkdir()
+        evaluation.materialize(candidate_dir, child)
+        evaluation.readonly(candidate_dir)
+        locations = {
+            "candidate": candidate_dir,
+            "scratch": work_scratch,
+            "task": frozen_task,
+        }
+        base_env = evaluation.host_environment(config)
+        wrapped_runtime = evaluation.phase_runtime(config, "execute")
+        argv, mapped, container = evaluation.sandbox(
+            config,
+            spec,
+            "execute",
+            locations,
+            list(check["command"]),
+            state["run"]["id"],
+            check_id,
+            env=base_env,
+            task_mounts=check_files if wrapped_runtime == "bwrap" else None,
+        )
+        if wrapped_runtime in {"podman", "docker"}:
+            task_view = root / "task-view"
+            evaluation._task_view(frozen_task, check_files, task_view)
+            locations["task"] = task_view
+            argv, mapped, container = evaluation.sandbox(
+                config,
+                spec,
+                "execute",
+                locations,
+                list(check["command"]),
+                state["run"]["id"],
+                check_id,
+                env=base_env,
+                task_mounts=None,
+            )
+        argv = [
+            arg.replace("{workspace}", str(mapped["scratch"]))
+            .replace("{candidate}", str(mapped["candidate"]))
+            .replace("{scratch}", str(mapped["scratch"]))
+            .replace("{task}", str(mapped["task"]))
+            for arg in argv
+        ]
+        if wrapped_runtime:
+            launch_env = evaluation.client_environment(config)
+        else:
+            launch_env = {
+                **base_env,
+                **spec["env"],
+                "TMPDIR": str(work_scratch),
+                "EVOLVE_CANDIDATE": str(candidate_dir),
+                "EVOLVE_SCRATCH": str(work_scratch),
+                "EVOLVE_TASK": str(frozen_task),
+            }
+
+        def started(record):
+            with store.tx(
+                "self_check_started", {"check": check_id, "packet": pid}
+            ) as current:
+                checks = dict(current["run"].get("self_checks") or {})
+                checks[check_id] = {"owner": owner(), "process": record}
+                current["run"]["self_checks"] = checks
+
+        def tick():
+            if cancel is not None and cancel.is_set():
+                return True
+            latest = store.read()
+            if latest["run"]["status"] in {"stopping", "stopped", "sealed", "failed"}:
+                return True
+            pkt = latest["packets"].get(pid)
+            return not pkt or pkt["state"] != "leased"
+
+        try:
+            proc_status, _ = evaluation.process(
+                argv,
+                launch_env,
+                work_scratch,
+                timeout_s,
+                spec["limits"],
+                logs_dir,
+                tick,
+                container=container,
+                started=started,
+                wrapped=bool(wrapped_runtime),
+            )
+            stdout = (
+                (logs_dir / "stdout.log").read_bytes().decode("utf-8", errors="replace")
+                if (logs_dir / "stdout.log").exists()
+                else ""
+            )
+            stderr = (
+                (logs_dir / "stderr.log").read_bytes().decode("utf-8", errors="replace")
+                if (logs_dir / "stderr.log").exists()
+                else ""
+            )
+        finally:
+            try:
+                with store.tx("self_check_finished", {"check": check_id}) as current:
+                    checks = dict(current["run"].get("self_checks") or {})
+                    if check_id in checks:
+                        checks.pop(check_id, None)
+                        current["run"]["self_checks"] = checks
+            except Exception:
+                pass
+            evaluation.remove_owned_tree(candidate_dir)
+            if (root / "task-view").exists():
+                evaluation.remove_owned_tree(root / "task-view")
+    if proc_status == "timeout":
+        return {
+            "packet": pid,
+            "ok": False,
+            "stage": "self_check",
+            "reason": "self_check_timeout",
+            "restored_outside_regions": restored,
+            "exit_code": 124,
+            "stdout": stdout[-16384:],
+            "stderr": stderr[-16384:] or "self_check_timeout",
+        }
+    if proc_status == "killed":
+        return {
+            "packet": pid,
+            "ok": False,
+            "stage": "self_check",
+            "reason": "self_check_cancelled",
+            "restored_outside_regions": restored,
+            "exit_code": 137,
+            "stdout": stdout[-16384:],
+            "stderr": stderr[-16384:] or "self_check_cancelled",
+        }
+    if proc_status != "ok":
+        code = (
+            int(proc_status.split(":", 1)[1]) if proc_status.startswith("exit:") else 1
+        )
+        detail = (stderr or stdout).strip()[-2000:]
+        return {
+            "packet": pid,
+            "ok": False,
+            "stage": "self_check",
+            "reason": f"self_check_failed ({proc_status}): {detail}"
+            if detail
+            else f"self_check_failed ({proc_status})",
+            "restored_outside_regions": restored,
+            "exit_code": code,
+            "stdout": stdout[-16384:],
+            "stderr": stderr[-16384:],
+        }
+    return {
+        "packet": pid,
+        "ok": True,
+        "stage": "ok",
+        "reason": None,
+        "restored_outside_regions": restored,
+        "exit_code": 0,
+        "stdout": stdout[-16384:],
+        "stderr": stderr[-16384:],
+    }
 
 
 def _classify(reason: str) -> str:

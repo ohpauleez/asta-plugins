@@ -6,38 +6,15 @@ revision-7 feature design and decision rules are unchanged. Appendix G
 maps every finding of the Phase 3 review to its resolution, and Appendix H every finding of the development matrix
 and the calibration pilots.
 
-## Current status (2026-12-20)
+## Current status (2026-12-21)
 
-**Subsequent completed readiness:** [pre-study-readiness.md](pre-study-readiness.md) supersedes the unamended
-calibration statuses below. Full-fit-v2 is confirmed on three native replicates plus the post-startup-fix check;
-the other four selected baselines are in band. Decision guards, complete provenance and unauthorized study
-generation are implemented, and the full suite passes 915 tests with six skips. Positive Asta research-note and
-Pareto/front fixtures and 12-call resource probes pass. Follow-up reported cost is $12.668537, with no new unresolved
-usage and no model job running. Original raw flags/examples remain preserved; no feature or held-out study ran.
-
-- Native/OpenEvolve/Shinka comparisons completed all 52 selected Luna/repaired Sol cells, with complete budgets
-  and histories and no cross-arm scoring-identity mismatch. Gemini 4 Neon passed the judge controls/traps.
-- The threaded evaluator-launch stall was repaired without weakening limits, fencing or cost rules. The latest
-  full zero-spend suite passed 876 tests; six runtime-dependent skips remain gaps, not containment evidence.
-- `strip-packing-75` is the fifth adoption task. Current native Sol baselines are in band on strip packing,
-  function minimization, classification and k-module, but **symbolic regression is below band (π 0.0736)** despite
-  better export results. Investigate/recalibrate before collecting feature data; do not tune on final data.
-- The registered feature-default study (192 Sol + 95 Luna cells), its decisions and locked finals remain unrun.
-  The regression's $60 authorization does not authorize those studies.
-- Fresh baseline planning estimates $111.19 before feature-specific calls and 11.57 simulated Sol hours at four
-  cells at once (5.75 at eight). Practical allowances are 18–24 hours at 4/2 Sol/Luna cells, or 9–12 hours at validated
-  8/4 concurrency. Calibration needs roughly one to two working days plus live pilot time. See
-  [project-status.md](project-status.md) for assumptions and [planning snapshot](../benchmarks/planning-2026-12-20.json).
-- Current source/pins and release blockers are in [evidence.md](evidence.md). The older estimates and runtime
-  descriptions in the dated sections below are historical, not current acceptance claims.
-- The initial-readiness follow-up now implements the Gemini preparer, audited/scoped Headless patch and shared
-  defaults/pins. [Calibration diagnosis](calibration-diagnosis.md) records common-seed evaluator parity, native
-  `law-2` weakness, fitting variability and strip-packing SIGXCPU/threading evidence. Neither the original tasks
-  nor registered core/feature settings have been silently changed.
-- All eight fresh diagnostic cells completed with full budgets/histories at $5.104344 aggregate reported cost,
-  without unknown usage or held-out runs. Four current native adoption tasks are in band; k-module is at 0.8.
-  Unchanged symbolic baselines reach 0.0000/0.3723, while explicit public fitting observations reach 0.9010/0.7831.
-  Diagnosis is complete but the calibration gate remains open; a justified task amendment must precede study data.
+The 192-cell Sol feature-default study completed 185/192 cells ($136.09 observed, 0 unknown usage) with no v1
+feature passing adoption; all v0 defaults remain unchanged. Subsequent engine/ergonomics fixes
+(`start_timeout_seconds`, `_valid_proposal`, `response_format = "auto"`, `validation_retries`, upgraded `self-check`
+with public example hooks, typed seeds, custom local provider support) and the `DR-Tulu2-4B` local evaluation are
+summarized in [evidence.md](evidence.md). Historical pre-study readiness and regression details below are retained
+for context; see [pre-study-readiness-2026-12-20.json](../benchmarks/pre-study-readiness-2026-12-20.json) and
+[planning-2026-12-20.json](../benchmarks/planning-2026-12-20.json).
 
 ## Implemented
 

@@ -1,37 +1,40 @@
-schema = "universal-evolve/task/1"
+"schema" = "universal-evolve/task/1"
 
-[task]
-name = "strip-packing-75"
-description = "task.md"
-objective = "minimize"
-tags = ["constructive", "geometry"]
+["task"]
+"name" = "strip-packing-75"
+"description" = "task.md"
+"objective" = "minimize"
+"tags" = ["constructive", "geometry"]
 
-[candidate]
-kind = "file"
-root = "seed"
-paths = ["pack.py"]
-language = "python"
-editable = "evolve-block"
+["candidate"]
+"kind" = "file"
+"root" = "seed"
+"paths" = ["pack.py"]
+"language" = "python"
+"editable" = "evolve-block"
 
-[evaluate]
-execute = ["python3", "-I", "{task}/eval/execute.py"]
-score = ["python3", "-I", "{task}/eval/score.py"]
-inputs = ["eval/*.py"]
-execute_inputs = ["eval/execute.py", "eval/worker.py", "eval/problem.py"]
-timeout = "60s"
-repeats = 1
+["evaluate"]
+"execute" = ["python3", "-I", "{task}/eval/execute.py"]
+"score" = ["python3", "-I", "{task}/eval/score.py"]
+"inputs" = ["eval/*.py"]
+"execute_inputs" = ["eval/execute.py", "eval/worker.py", "eval/problem.py"]
+"timeout" = "60s"
+"repeats" = 1
 
-# Constructive task: "held-out" means independent re-verification, not new data.
-[final]
-dir = "final"
-kind = "verify"
-dataset_version = "exact-rational-1e-12-strip-75-v1"
-execute = ["python3", "-I", "{task}/eval/execute.py"]
-score = ["python3", "-I", "{task}/eval/score.py"]
-inputs = ["eval/*.py"]
-execute_inputs = ["eval/execute.py", "eval/worker.py", "eval/problem.py"]
+["evaluate"."self_check"]
+"command" = ["python3", "-I", "{task}/self_check.py", "{candidate}"]
+"timeout" = "15s"
 
-[budget]
-proposals = 100
-evaluations = 400
-final_evaluations = 10
+["final"]
+"dir" = "final"
+"kind" = "verify"
+"dataset_version" = "exact-rational-1e-12-strip-75-v1"
+"execute" = ["python3", "-I", "{task}/eval/execute.py"]
+"score" = ["python3", "-I", "{task}/eval/score.py"]
+"inputs" = ["eval/*.py"]
+"execute_inputs" = ["eval/execute.py", "eval/worker.py", "eval/problem.py"]
+
+["budget"]
+"proposals" = 100
+"evaluations" = 400
+"final_evaluations" = 10

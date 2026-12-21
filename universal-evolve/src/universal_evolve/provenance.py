@@ -9,7 +9,7 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-from .config import input_files, load
+from .config import input_files, load, self_check_files
 from .errors import EvolveError
 from .formats import dumps
 
@@ -113,6 +113,7 @@ def task_artifact(task):
         config["task"]["description"]: root / config["task"]["description"],
     }
     sources.update(input_files(root, config["evaluate"]["inputs"]))
+    sources.update(self_check_files(root, config))
     sources.update({name: root / name for name in config["context"]["files"]})
     for directory in [config["candidate"]["root"], *config["candidate"]["seeds"]]:
         for name in config["candidate"]["paths"]:

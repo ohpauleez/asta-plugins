@@ -66,7 +66,31 @@ class Refused(Exception):
     pass
 
 
-def policy(content):
+def load_providers(path):
+    """Load an explicit provider-only JSON document (no MCP, tools or policies)."""
+    if not path:
+        return {}
+    try:
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError) as exc:
+        raise Refused(f"unreadable providers file: {exc}") from exc
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"providers"}
+        or not isinstance(data["providers"], dict)
+        or not all(
+            isinstance(key, str) and key and isinstance(val, dict)
+            for key, val in data["providers"].items()
+        )
+    ):
+        raise Refused(
+            "providers file must be a JSON object with only a 'providers' map"
+        )
+    return data["providers"]
+
+
+def policy(content, extra_providers=None):
     """The inline configuration: inherited providers and policies, then the denies."""
     try:
         config = json.loads(content or "{}")
@@ -76,6 +100,12 @@ def policy(content):
         config = {}
     for key in DROPPED:
         config.pop(key, None)
+    if extra_providers:
+        providers = config.get("providers")
+        merged = dict(extra_providers)
+        if isinstance(providers, dict):
+            merged.update(providers)
+        config["providers"] = merged
     inherited = config.get("policies")
     config.update(
         default_agent="build",
@@ -106,6 +136,7 @@ def environment(base, config_home, config):
             "OPENCODE_PASSWORD",
             "OPENCODE_SERVER_PASSWORD",
             "UNIVERSAL_EVOLVE_OPENCODE_BIN",
+            "UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE",
             "OPENCODE_CLI_BIN",
             "OPENCODE_BIN",
             "HEADLESS_EXEC_WRAPPER",
@@ -209,18 +240,42 @@ def verify(server, url, password, config_home, config, model, deadline):
             raise Refused("private server exited")
         status, listed = request(url, "/api/model", password)
         data = listed.get("data", []) if isinstance(listed, dict) else []
-        if any(
-            isinstance(c, dict)
-            and (
-                c.get("providerID", "") + "/" + c.get("id", "") == model
-                if model
-                else True
-            )
-            for c in data
-        ):
+        base_model, variant = (
+            model.split("#", 1) if model and "#" in model else (model, None)
+        )
+        matched = next(
+            (
+                c
+                for c in data
+                if isinstance(c, dict)
+                and (
+                    c.get("providerID", "") + "/" + c.get("id", "") == base_model
+                    if base_model
+                    else True
+                )
+            ),
+            None,
+        )
+        if matched is not None:
+            if variant and isinstance(matched.get("variants"), list):
+                available = [
+                    v.get("id")
+                    for v in matched["variants"]
+                    if isinstance(v, dict) and v.get("id")
+                ]
+                if variant not in available:
+                    shown = ", ".join(available) or "none"
+                    raise Refused(
+                        f"Model variant unavailable: {base_model}#{variant} "
+                        f"(available: {shown}; pass --effort '' to omit)"
+                    )
             break
         if time.monotonic() > deadline:
-            raise Refused("Model unavailable: " + str(model))
+            raise Refused(
+                f"Model unavailable: {base_model} "
+                "(for custom local providers, pass --opencode-providers or set "
+                "UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE)"
+            )
         time.sleep(0.2)
     if server.poll() is not None:
         raise Refused("private server exited")
@@ -259,17 +314,37 @@ def main():
         raise SystemExit("OpenCode is unavailable")
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(signum, interrupted)
-    config = policy(os.environ.get("OPENCODE_CONFIG_CONTENT"))
     args = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix="ue-opencode-config-") as config_home:
-        env = environment(os.environ, config_home, config)
         if "run" not in args:
+            config = policy(os.environ.get("OPENCODE_CONFIG_CONTENT"))
+            env = environment(os.environ, config_home, config)
             result = subprocess.run([executable, *args], env=env)
             raise SystemExit(result.returncode if result.returncode >= 0 else 1)
+        try:
+            extra_providers = load_providers(
+                os.environ.get("UNIVERSAL_EVOLVE_OPENCODE_PROVIDERS_FILE")
+            )
+        except Exception as exc:
+            print(
+                json.dumps(
+                    {
+                        "type": "error",
+                        "error": {
+                            "type": "provider.no-route",
+                            "message": "Refused before model dispatch: " + str(exc),
+                        },
+                    }
+                ),
+                flush=True,
+            )
+            raise SystemExit(REFUSED)
+        config = policy(os.environ.get("OPENCODE_CONFIG_CONTENT"), extra_providers)
+        env = environment(os.environ, config_home, config)
         model = None
         for i, arg in enumerate(args[:-1]):
             if arg in {"--model", "-m"}:
-                model = args[i + 1].split("#", 1)[0]
+                model = args[i + 1]
         password = secrets.token_urlsafe(32)
         with tempfile.TemporaryFile() as logs:
             server = subprocess.Popen(
@@ -306,7 +381,12 @@ def main():
                                 "error": {
                                     "type": "provider.no-route",
                                     "message": str(exc)
-                                    if str(exc).startswith("Model unavailable")
+                                    if str(exc).startswith(
+                                        (
+                                            "Model unavailable",
+                                            "Model variant unavailable",
+                                        )
+                                    )
                                     else "Refused before model dispatch: " + str(exc),
                                 },
                             }

@@ -65,3 +65,31 @@ Wait for the background completion notification; use `status` for an operator
 check, `stop RUN --wait` to cancel, and `extend` to raise a limit before restarting.
 Do not poll a background command for completion when the harness notifies you.
 Report the funnel, cost bases and any containment/acceptance gaps honestly.
+
+## Local models and tiered recipes ($0 cloud spend)
+
+For local OpenAI-compatible servers exposed to OpenCode (such as Lemonade, Ollama or vLLM):
+
+1. Extract only the `"providers"` map for the local backend into a JSON file (no `mcp`, `lsp`,
+   `plugins` or `permissions`) and pass `--opencode-providers providers.json`.
+2. Run serially (`--concurrency 1`) so a single local server does not queue or OOM.
+3. For OpenCode message mode, `response_format = "auto"` defaults to CommonMark fenced code blocks
+   (avoiding JSON string-escaping failures on smaller models). Enable `--validation-retries 1` when
+   the task defines a public `evaluate.self_check` so parser, marker, syntax and smoke-check errors
+   repair before consuming ranking launches; keep `search.repair.immediate = 0`.
+4. Custom provider models without declared variants automatically omit `--reasoning-effort`
+   (`effort = ""`); pass `--effort ""` explicitly if overriding a task default.
+
+```sh
+asta evolve run RUN --proposer headless --agent opencode \
+  --model lemonade/user.allenai_DR-Tulu2-4B-GGUF-Q8_0 \
+  --opencode-providers providers.json \
+  --mode message --profile cooperative --billing subscription \
+  --concurrency 1 --validation-retries 1 --headless /path/to/headless/dist/cli.js --json
+```
+
+When multiple local models are available (for example, a fast 4B tool/research model alongside a
+stronger 27B–30B coding model on the same Lemonade server), pair them with `[[proposer.tiers]]` in
+`evolve.toml` (or `--set proposer.tiers=...`): keep the 4B model for Asta skill orchestration,
+literature research steps, summaries and quick `fix` passes, and route `diff`, `rewrite` and
+`crossover` to the larger local coding model.

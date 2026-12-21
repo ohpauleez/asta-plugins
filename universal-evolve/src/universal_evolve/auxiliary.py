@@ -41,10 +41,12 @@ def preflight(config, binary, work):
     """Check the configured Headless proposer without running an agent (exit 7)."""
     from .proposers import headless
 
-    invocation = headless.plan(route(config["proposer"]))
+    routed = route(config["proposer"])
+    invocation = headless.plan(routed)
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="preflight-", dir=work) as directory:
-        return headless.preflight(invocation, Path(directory), binary=binary)
+        env = headless.provider_environment(routed, os.environ, Path(directory))
+        return headless.preflight(invocation, Path(directory), binary=binary, env=env)
 
 
 def call(store, config, prompt, binary, cancel=None):
@@ -62,7 +64,8 @@ def call(store, config, prompt, binary, cancel=None):
     with tempfile.TemporaryDirectory(prefix="auxiliary-", dir=root) as directory:
         workspace = Path(directory)
         (workspace / "packet.md").write_text(prompt)
-        headless.preflight(invocation, workspace, binary=binary)
+        env = headless.provider_environment(config, os.environ, workspace)
+        headless.preflight(invocation, workspace, binary=binary, env=env)
         result = physical_attempt(
             store, None, config, trust, binary, cancel, workspace_override=workspace
         )
