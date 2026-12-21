@@ -84,12 +84,15 @@ defaults remain unchanged pending operator review. Two engineering fixes from th
 `_valid_proposal` counts validly-screened `not_promoted` candidates in `valid_rate` without ranking them. Because the
 single-replicate all-on arm (`ff-16`) ranked high in π while spending 1.24×–2.29× more cost, a **45-cell exploratory
 combined-bundle follow-up** (`v0` 10p vs `v0-compute-matched` 13p vs `bundle-all` 10p × 5 adoption tasks × 3
-replicates, ~2 h, ~$30, not yet authorized) is recorded in §17.6 and Appendix H. Locked finals, Phase 4 research
-workflows/routing, independent model review, containment/long-harness gates, hosted CI and the repository/release split
-remain open. Phase 5 is a deferred extension backlog, not all a v0.1.0 prerequisite.
-See [current checklist and estimates](universal-evolve/docs/project-status.md),
-[live regression](universal-evolve/docs/live-headless-regression.md) and
-[evidence ledger](universal-evolve/docs/evidence.md). Historical review/phase dispositions below retain their dates.
+replicates, ~2 h, ~$30, not yet authorized) is recorded in §17.6 and Appendix H. **Phase 4 (2026-12-21)** is now
+implemented and verified end to end (all nine §12.4 research workflows, `asta-assistant` routing, `fork --set`,
+`note add --research-step`, unbiased `packets` export, 925 passing engine tests with 6 host-dependent skips, and all
+§16 Phase 4 end-to-end runs with 25 indexed artifacts under `.asta/evolve/`; 10 live runs, `$0.185414` observed
+`native-reported` cost under a `$100` cap, 0 unknown usage, plus hosted Asta literature, DataVoyager, and Theorizer
+runs; PyPI `asta-theorizer==0.2.0` lacks a local `theorize` CLI so hosted `asta generate-theories` with
+`mission_statement` was exercised). Locked finals, independent model review, containment/long-harness gates, hosted CI,
+and the repository/release split remain open. Phase 5 is a deferred extension backlog, not all a v0.1.0 prerequisite.
+See [evidence ledger](universal-evolve/docs/evidence.md). Historical review/phase dispositions below retain their dates.
 
 **Reference code.** The engines this plan borrows from, or exports to, are checked out under `references/`, which is
 not committed. Links of the form [`references/openevolve/…`](references/openevolve/) point into those checkouts.

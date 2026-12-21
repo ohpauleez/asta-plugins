@@ -4,12 +4,49 @@
 summary and [../../asta-evolve-workflows_plan.md](../../asta-evolve-workflows_plan.md) for the Phase 4 workflow and
 routing plan. The dated implementation and phase evidence below is historical where labelled. Current milestones:
 the 192-cell Sol feature-default study completed 185/192 cells ($136.09 observed, 0 unknown usage; all v0 defaults
-unchanged, with `start_timeout_seconds` and `_valid_proposal` fixed afterwards); Phase 4 Workstreams 1–4 (the nine
-cross-tool research workflows, assistant routing, `fork --set` with pre-publication candidate validation,
-`note add --research-step`, and unbiased `packets` export) are implemented and pass automated checks; the full engine
-suite passes **925 tests with 6 host-dependent skips**. Locked finals, Phase 4 Workstream 5 live end-to-end runs,
-hosted CI, containment acceptance, and the repository/release split remain open. No release or full phase acceptance
-is implied.
+unchanged, with `start_timeout_seconds` and `_valid_proposal` fixed afterwards); **Phase 4 Workstreams 1–5 are
+complete** — all nine §12.4 research workflows, `asta-assistant` routing, post-review engine/workflow fixes (`fork --set`,
+`note add --research-step`, unbiased `packets` export), and all §16 Phase 4 end-to-end acceptance runs completed
+(25 artifacts indexed under `.asta/evolve/`; 10 live engine runs, 51 model calls, `$0.185414` observed `native-reported`
+cost under a `$100` cap, 0 unknown usage, plus 4 `asta literature find`, 2 hosted `asta analyze-data`, and 1 hosted
+`asta generate-theories` run using 11 credits); the full engine suite passes **925 tests with 6 host-dependent skips**.
+Locked finals, hosted CI, containment/long-harness acceptance, and the repository/release split remain open. No release
+or full v0.1.0 acceptance is implied.
+
+## Phase 4 end-to-end workflow & routing acceptance (2026-12-21)
+
+Under an explicit `$100` spending cap, all §16 Phase 4 acceptance checks completed and indexed 25 documents into
+`.asta/evolve/` (`asta documents --root .asta/evolve list`):
+
+- **`evaluator-red-team` (`function-minimization`, `$0.00`, `split/contained` `bwrap`):** 39 launches; seed valid
+  (`0.011462`), both negatives, both existing traps (`unlimited-calls`, `seed-thief`), two newly crafted call-counting
+  traps (`catch-stopped`, `pipe-hijack`), and all 6 `--adversarial` attacks blocked.
+- **`asta-assistant:review-plan` sample check (`$0.00`):** approved complete `asta-evolve` plan (`status: ready`) and
+  rejected plan missing negative controls/traps (`status: pending-plan` with Check 7 feedback).
+- **`literature-in-the-loop` (`circle-packing-26`, `r-20261221-f5yo53`, `split/contained`, `$0.037855`):** `asta literature find`
+  brief + extra staggered seed + automatic and manual research notes (`research_steps: 1`, `research_notes: 2`,
+  `literature_calls: 1`) + `inject` (`c-000006`) + exact rational `verify` (`2.541421278237`) + `packets.csv` export.
+- **`certify-claim` (`circle-packing-26`):** exact rational verification (`2541421278237/1000000000000`), equivalence /
+  functional-duplicate audit (3 functional twins among 7 proposals), and `asta-tools:check-claims` discipline against the
+  retrieved `2.635983` reference (`corpusId=282921966`).
+- **`falsify` (constructive `verify` task, conjecture `sum(r) <= 2.50`, `r-20261221-2rtzl6`, `split/contained`, `$0.001204`):**
+  falsified in 1 proposal (`stop_reason: target`, `task.target = 1e-6`), independently verified with exact rational
+  arithmetic (`exact_sum = 12707/5000 = 2.5414`, `exact_violation = +207/5000`, `falsified: true`).
+- **`model-discovery` & `explain-with-theorizer` (`symbolic-regression`, `r-20261221-4ojxsv`, `split/cooperative`, `$0.014368`):**
+  `asta literature find` + hosted `asta analyze-data` (`ab4f93b8`, `dev-fit-data.csv`) + search (`dev NMSE 0.4558 -> 0.000383`)
+  + held-out `finalize` (`damped 0.003235`, `arrhenius 15.614`) + `mission.md` in `data-driven-theory-generation.md` shape
+  + hosted `asta generate-theories` (`gen-20261221-4c9a9b08-theory-store-raw`, 5 theories, 11 credits) mapped to candidate IDs.
+  *(Caveats: host system Python inside `bwrap` lacks SciPy so `symbolic-regression` ran `split/cooperative`; PyPI
+  `asta-theorizer==0.2.0` provides no local `theorize` CLI entrypoint, so hosted `asta generate-theories` with
+  `mission_statement` was used.)*
+- **`lineage-analysis` (`packets.csv` from `r-20261221-f5yo53`):** hosted `asta analyze-data` (`660e2143`) analyzed the
+  unbiased packet-level CSV across operators, diff sizes, functional duplicates, and token/cost efficiency.
+- **`reproduce-published` (`function-minimization`, `r-20261221-6evssm`, `split/contained`, `$0.022643`):** multi-start
+  Nelder-Mead baseline seed (`dev 0.029436`, `heldout 0.014808`) vs evolved `c-000003` (`dev 0.000068`, `heldout 0.000245`,
+  60.5× lower held-out regret on `five-new-functions-v1`).
+- **`replicate` (`function-minimization`, 6 runs, `split/contained`, `$0.109344`):** 5 independent replicates from `TASK`'s
+  original seed vs equal-budget single-incumbent `(1+1)` baseline finalized on fresh unexposed `five-new-functions-rep-v2`:
+  3/5 wins → honest verdict **`not replicated`** (threshold ≥ 4/5).
 
 ## Completed feature-study readiness follow-up (2026-12-20)
 
