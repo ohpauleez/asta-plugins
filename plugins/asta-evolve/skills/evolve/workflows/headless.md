@@ -56,7 +56,9 @@ consent. The runner renews leases, counts physical attempts before launching,
 captures raw responses/usage and holds one run lock. Another `run` exits 8;
 ask/tell/status from other processes still work. No transaction spans a proposer
 or evaluator call. In message mode a packet larger than the agent's prompt limit
-is skipped; ten in a row exit 12. Any other runner failure exits non-zero and
+is skipped; ten in a row exit 12. For compact single-file tasks on OpenCode
+message mode (120,000-byte argv cap), setting `candidate.max_bytes = 65536`
+avoids the prompt-limit warning. Any other runner failure exits non-zero and
 leaves the run resumable: diagnose, then `run` again.
 
 Wait for the background completion notification; use `status` for an operator

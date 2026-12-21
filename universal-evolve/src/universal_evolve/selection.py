@@ -15,6 +15,24 @@ def ranked(candidates):
     )
 
 
+def distinct_fingerprints(candidates):
+    """Keep the highest-ranked candidate per non-null behaviour fingerprint.
+
+    Candidates without a fingerprint are retained as-is since no functional
+    equivalence was reported.
+    """
+    seen = set()
+    result = []
+    for candidate in candidates:
+        fp = candidate.get("fingerprint")
+        if fp is not None:
+            if fp in seen:
+                continue
+            seen.add(fp)
+        result.append(candidate)
+    return result
+
+
 def decide(state: dict, sequence: int):
     run, candidates = state["run"], state["candidates"]
     config = run["config"]["search"]

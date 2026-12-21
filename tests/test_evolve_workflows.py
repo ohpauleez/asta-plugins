@@ -80,7 +80,56 @@ def test_lineage_analysis_workflow_uses_unbiased_packets_export():
         EVOLVE_SKILLS / "evolve-inspect" / "workflows" / "lineage-analysis.md"
     ).read_text(encoding="utf-8")
     assert "asta evolve packets RUN --format csv --spreadsheet-safe" in text
+    assert "--include-auxiliary" in text
     assert "parse_failed" in text
+
+
+def test_index_report_helper_builds_commands_and_verifies_sha256(tmp_path):
+    import hashlib
+    import json
+    import subprocess
+    import sys
+
+    script = EVOLVE_SKILLS / "evolve-inspect" / "scripts" / "index-report.py"
+    assert script.is_file()
+    run_dir = tmp_path / "sample-run"
+    run_dir.mkdir()
+    report_bytes = b"# Sample Report\n"
+    (run_dir / "report.md").write_bytes(report_bytes)
+    (run_dir / "run.json").write_text(
+        json.dumps({"id": "r-20261221-abc123", "task_name": "demo"}), encoding="utf-8"
+    )
+    run_bytes = (run_dir / "run.json").read_bytes()
+    manifest = {
+        "schema": "universal-evolve/manifest/1",
+        "run": "r-20261221-abc123",
+        "files": {
+            "report.md": hashlib.sha256(report_bytes).hexdigest(),
+            "run.json": hashlib.sha256(run_bytes).hexdigest(),
+        },
+    }
+    (run_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    ok = subprocess.run(
+        [sys.executable, str(script), str(run_dir), "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    cmds = [json.loads(line) for line in ok.stdout.splitlines() if line.strip()]
+    assert len(cmds) == 2
+    assert cmds[0][:5] == ["asta", "documents", "--root", ".asta/evolve", "add"]
+    assert cmds[0][5].startswith("file://")
+
+    # Tampered file must fail SHA-256 verification.
+    (run_dir / "report.md").write_bytes(b"# Tampered\n")
+    bad = subprocess.run(
+        [sys.executable, str(script), str(run_dir), "--dry-run"],
+        capture_output=True,
+        text=True,
+    )
+    assert bad.returncode != 0
+    assert "SHA-256 mismatch" in bad.stderr
 
 
 def test_assistant_routing_includes_asta_evolve_checks_and_readonly_review():

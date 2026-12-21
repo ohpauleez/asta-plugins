@@ -824,3 +824,177 @@ def test_packets_accounting_preserves_unknown_attempts_partial_tokens_and_cost_b
     assert r_managed["proposer_tokens"] == 300
     assert r_managed["proposer_cost"] == pytest.approx(0.02)
     assert r_managed["proposer_cost_basis"] == "native-reported"
+
+
+def test_validate_rejects_mismatched_shared_seed_protected_regions(task):
+    from conftest import toml_load
+
+    extra = task / "seed-bad"
+    extra.mkdir()
+    seed_text = (task / "seed" / "solution.py").read_text()
+    (extra / "solution.py").write_text("# altered protected header\n" + seed_text)
+    raw = toml_load(task)
+    raw["candidate"]["seeds"] = ["seed-bad"]
+    atomic_write(task / "evolve.toml", toml_dump(raw))
+    record = validation.validate(task)
+    assert record["passed"] is False
+    region_checks = [c for c in record["checks"] if c["kind"] == "seed_regions"]
+    assert region_checks and any(
+        not c["passed"] and "seed_protected_regions_differ" in c["reason"]
+        for c in region_checks
+    )
+
+
+def test_doctor_notice_has_no_stale_headless_doc_link():
+    from click.testing import CliRunner
+
+    from universal_evolve.cli import cli
+
+    res = CliRunner().invoke(cli, ["doctor", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    notice = data["headless_installation"]["notice"]
+    assert "docs/headless.md" not in notice
+    assert "scripts/install-headless.py" in notice
+
+
+def test_packets_include_auxiliary_reconciles_full_run_cost(started):
+    from click.testing import CliRunner
+
+    from universal_evolve.cli import cli
+    from universal_evolve.store import usage
+
+    p1 = engine.ask(started, mode="message")
+    engine.tell(
+        started,
+        p1["id"],
+        message=b"unparseable",
+        usage_record={
+            "schema": "universal-evolve/usage/1",
+            "usage_status": "reported",
+            "cost": 0.05,
+            "cost_basis": "native-reported",
+        },
+    )
+    with started.tx("test_aux_and_eval_usage") as state:
+        state["attempts"]["a-000099"] = {
+            "id": "a-000099",
+            "kind": "auxiliary",
+            "purpose": "research_query",
+            "packet": None,
+            "state": "finished",
+            "outcome": "ok",
+            "proposer": {"agent": "opencode", "model": "gpt-6-luna", "mode": "message"},
+        }
+        usage(
+            state,
+            [
+                {
+                    "schema": "universal-evolve/usage/1",
+                    "usage_status": "reported",
+                    "cost": 0.03,
+                    "cost_basis": "native-reported",
+                }
+            ],
+            {"attempt": "a-000099", "packet": None},
+        )
+        usage(
+            state,
+            [
+                {
+                    "schema": "universal-evolve/usage/1",
+                    "usage_status": "reported",
+                    "cost": 0.02,
+                    "cost_basis": "native-reported",
+                }
+            ],
+            {"launch": "l-000001"},
+        )
+
+    packet_only = report.packets(started)
+    assert len(packet_only) == 1
+    assert packet_only[0]["row_kind"] == "packet"
+
+    full = report.packets(started, include_auxiliary=True)
+    assert len(full) == 3
+    assert {r["row_kind"] for r in full} == {"packet", "auxiliary", "evaluator_usage"}
+    total_native = sum(
+        (r["proposer_cost_by_basis"] or {}).get("native-reported", 0.0) for r in full
+    )
+    run_native = engine.status(started)["usage"]["cost_by_basis"]["native-reported"]
+    assert total_native == pytest.approx(run_native)
+
+    res = CliRunner().invoke(
+        cli, ["packets", str(started.path), "--include-auxiliary", "--format", "jsonl"]
+    )
+    assert res.exit_code == 0, res.output
+    assert len([line for line in res.output.splitlines() if line.strip()]) == 3
+
+
+def test_distinct_fingerprints_selection_on_best_and_finalize(started):
+    from click.testing import CliRunner
+    from conftest import improved
+
+    from universal_evolve.cli import cli
+
+    # Create two additional ranked candidates; assign twin fingerprints to top two.
+    improve(started)
+    p2 = engine.ask(started, mode="message")
+    engine.tell(
+        started,
+        p2["id"],
+        message=improved(started, p2["id"], body=b"[x * x + 0.01 for x in values]"),
+    )
+    with started.tx("test_assign_fingerprints") as state:
+        ordered = selection.ranked(state["candidates"].values())
+        assert len(ordered) == 3
+        top1, top2, top3 = ordered[0]["id"], ordered[1]["id"], ordered[2]["id"]
+        state["candidates"][top1]["fingerprint"] = "aaaa1111aaaa1111"
+        state["candidates"][top2]["fingerprint"] = "aaaa1111aaaa1111"
+        state["candidates"][top3]["fingerprint"] = "bbbb2222bbbb2222"
+
+    runner = CliRunner()
+    plain = runner.invoke(cli, ["best", str(started.path), "--k", "2", "--json"])
+    assert plain.exit_code == 0, plain.output
+    assert [c["id"] for c in json.loads(plain.output)] == [top1, top2]
+
+    dedup = runner.invoke(
+        cli,
+        ["best", str(started.path), "--k", "2", "--distinct-fingerprints", "--json"],
+    )
+    assert dedup.exit_code == 0, dedup.output
+    assert [c["id"] for c in json.loads(dedup.output)] == [top1, top3]
+
+    conflict = runner.invoke(
+        cli,
+        ["best", str(started.path), "--front", "--distinct-fingerprints", "--json"],
+    )
+    assert conflict.exit_code == 2
+
+    engine.stop(started)
+    fin = runner.invoke(
+        cli,
+        [
+            "finalize",
+            str(started.path),
+            "--k",
+            "2",
+            "--distinct-fingerprints",
+            "--json",
+        ],
+    )
+    assert fin.exit_code == 0, fin.output
+    assert [c["id"] for c in json.loads(fin.output)["candidates"]] == [top1, top3]
+
+
+def test_transport_warning_includes_seed_size_and_remediation(task):
+    from universal_evolve import runner
+    from universal_evolve.config import load
+
+    _, config = load(task)
+    proposer = {"kind": "headless", "agent": "opencode", "mode": "message"}
+    warning = runner.transport_warning(config, proposer, seed_bytes=420)
+    assert warning is not None
+    assert "exceeds the opencode prompt limit" in warning
+    assert "420 bytes" in warning
+    assert "set candidate.max_bytes <= 120000" in warning

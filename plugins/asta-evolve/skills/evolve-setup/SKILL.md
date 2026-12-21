@@ -49,7 +49,13 @@ Headless fork and a tested no-tools wrapper; do not equate read-only with none.
   Use split `execute`/`score` when candidate code runs. `score` never executes it.
 - Evolve programs that generate/search for objects at many instance sizes, not
   merely a fixed answer. Report discoveries as `products`, per-case results as
-  `instances`, and evaluator-computed behaviour hashes as `fingerprint`.
+  `instances`, and evaluator-computed behaviour hashes as `fingerprint`. For
+  constructive tasks that report `fingerprint` and frequently regenerate the same
+  behaviour, consider enabling `search.dedup = "behavior"` (opt-in) and using
+  `--distinct-fingerprints` on `best`/`verify`/`finalize`.
+- For single-file tasks targeting OpenCode `message` mode (120,000-byte argv
+  limit), set `candidate.max_bytes = 65536` when candidates stay compact to avoid
+  prompt-size warnings.
 - Gate constraints with `valid`/`gates`, then optimize. Cheap exact screens first,
   estimates second, exact certification last (or a `verify` final).
 - Report candidate crashes as `valid: false` with helpful feedback, using the end

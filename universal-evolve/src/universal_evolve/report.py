@@ -109,12 +109,16 @@ def _packet_usage(records):
     return usage_status, tokens, components, cost, cost_basis, cost_by_basis
 
 
-def packets(store, *, include_private=False):
+def packets(store, *, include_private=False, include_auxiliary=False):
     """One row per issued packet, left-joined with candidate and attempt usage.
 
     Unlike ``lineage`` (candidate rows only), this includes proposals that
     failed before candidate creation (``parse_failed``, ``out_of_region``,
     ``unsafe_response``, ``lease_expired``, ``abandoned``, ``cancelled``).
+    With ``include_auxiliary=True``, also appends non-packet auxiliary attempts
+    (research steps, periodic notes, diverse seeds) and unattached usage
+    records (evaluator model calls, note usage) so costs reconcile 100% with
+    ``run.json.usage.cost_by_basis``.
     """
     state = store.read()
     candidates = state["candidates"]
@@ -122,16 +126,26 @@ def packets(store, *, include_private=False):
         "physical_proposer_attempts"
     ) is not None
     attempts_by_packet = {}
+    auxiliary_attempts = []
     for attempt in state["attempts"].values():
         pid = attempt.get("packet")
         if pid:
             attempts_by_packet.setdefault(pid, []).append(attempt)
+        else:
+            auxiliary_attempts.append(attempt)
     usage_by_packet = {}
+    usage_by_attempt = {}
+    other_usage = []
     for record in state["usage"].values():
         source = record.get("source") or {}
         pid = source.get("packet")
+        aid = source.get("attempt")
         if pid:
             usage_by_packet.setdefault(pid, []).append(record)
+        elif aid:
+            usage_by_attempt.setdefault(aid, []).append(record)
+        else:
+            other_usage.append(record)
     rows = []
     for packet in state["packets"].values():
         pid = packet["id"]
@@ -162,7 +176,9 @@ def packets(store, *, include_private=False):
             attempts = None
         diff = (candidate or {}).get("diff") or {}
         row = {
+            "row_kind": "packet",
             "packet_id": pid,
+            "attempt_id": None,
             "created": packet.get("created"),
             "finished": packet.get("finished"),
             "operator": packet.get("operator"),
@@ -213,6 +229,113 @@ def packets(store, *, include_private=False):
         if include_private:
             row["private"] = candidate.get("private") if candidate else None
         rows.append(row)
+    if include_auxiliary:
+        base_blank = {
+            "packet_id": None,
+            "island": None,
+            "parents": [],
+            "mode": None,
+            "improved_best": None,
+            "managed": True,
+            "candidate_id": None,
+            "origin": None,
+            "generation": None,
+            "candidate_outcome": None,
+            "candidate_outcome_reason": None,
+            "valid": None,
+            "score": None,
+            "fitness": None,
+            "screened_at": None,
+            "duplicate_of": None,
+            "functional_duplicate_of": None,
+            "restored_outside_regions": None,
+            "diff_files": None,
+            "diff_added": None,
+            "diff_removed": None,
+            "eval_launches": None,
+            "eval_seconds": None,
+            "admitted_island": None,
+        }
+        if include_private:
+            base_blank["private"] = None
+        for attempt in auxiliary_attempts:
+            aid = attempt["id"]
+            proposer = attempt.get("proposer") or {}
+            (
+                usage_status,
+                tokens,
+                components,
+                cost,
+                cost_basis,
+                cost_by_basis,
+            ) = _packet_usage(usage_by_attempt.get(aid, []))
+            rows.append(
+                {
+                    **base_blank,
+                    "row_kind": attempt.get("kind") or "auxiliary",
+                    "attempt_id": aid,
+                    "created": attempt.get("started"),
+                    "finished": attempt.get("finished"),
+                    "operator": attempt.get("purpose") or attempt.get("kind"),
+                    "mode": proposer.get("mode"),
+                    "state": attempt.get("state"),
+                    "packet_outcome": attempt.get("outcome"),
+                    "packet_outcome_reason": attempt.get("error"),
+                    "attempts": 1,
+                    "proposer_agent": proposer.get("agent"),
+                    "proposer_model": proposer.get("model"),
+                    "proposer_mode": proposer.get("mode"),
+                    "proposer_profile": proposer.get("profile"),
+                    "usage_status": usage_status,
+                    "proposer_tokens": tokens,
+                    **components,
+                    "proposer_cost": cost,
+                    "proposer_cost_basis": cost_basis,
+                    "proposer_cost_by_basis": cost_by_basis,
+                }
+            )
+        for record in other_usage:
+            source = record.get("source") or {}
+            kind = (
+                "evaluator_usage"
+                if "launch" in source or "engine_evaluation" in source
+                else "note_usage"
+                if "note" in source
+                else "other_usage"
+            )
+            (
+                usage_status,
+                tokens,
+                components,
+                cost,
+                cost_basis,
+                cost_by_basis,
+            ) = _packet_usage([record])
+            rows.append(
+                {
+                    **base_blank,
+                    "row_kind": kind,
+                    "attempt_id": record.get("id"),
+                    "created": record.get("recorded"),
+                    "finished": record.get("recorded"),
+                    "operator": kind,
+                    "state": "recorded",
+                    "packet_outcome": usage_status,
+                    "packet_outcome_reason": None,
+                    "managed": False,
+                    "attempts": None,
+                    "proposer_agent": record.get("provider"),
+                    "proposer_model": record.get("model"),
+                    "proposer_mode": None,
+                    "proposer_profile": None,
+                    "usage_status": usage_status,
+                    "proposer_tokens": tokens,
+                    **components,
+                    "proposer_cost": cost,
+                    "proposer_cost_basis": cost_basis,
+                    "proposer_cost_by_basis": cost_by_basis,
+                }
+            )
     return rows
 
 

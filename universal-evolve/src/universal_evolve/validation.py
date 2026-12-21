@@ -159,6 +159,48 @@ def final_checks(root: Path, config: dict) -> list[dict]:
     return [check]
 
 
+def _check_seed_regions(root: Path, config: dict, roots: list[Path]) -> list[dict]:
+    """Verify seed marker structure and shared protected bytes, as ``start`` does."""
+    candidate = config["candidate"]
+    seeds = []
+    checks = []
+    for index, seed_dir in enumerate(roots):
+        try:
+            files = read_tree(seed_dir, candidate["paths"], candidate["max_bytes"])[0]
+            responses.apply(files, dict(files), config)
+            seeds.append((index, files))
+        except EvolveError as exc:
+            checks.append(
+                {
+                    "kind": "seed_regions",
+                    "seed": index,
+                    "passed": False,
+                    "reason": exc.reason,
+                }
+            )
+    if (
+        seeds
+        and seeds[0][0] == 0
+        and candidate["editable"] == "evolve-block"
+        and candidate["protected"] == "shared"
+    ):
+        strict = {**config, "search": {**config["search"], "outside_edits": "reject"}}
+        primary = seeds[0][1]
+        for index, files in seeds[1:]:
+            try:
+                responses.apply(primary, dict(files), strict)
+            except EvolveError as exc:
+                checks.append(
+                    {
+                        "kind": "seed_regions",
+                        "seed": index,
+                        "passed": False,
+                        "reason": f"seed_protected_regions_differ: seed {index}: {exc.reason}",
+                    }
+                )
+    return checks or [{"kind": "seed_regions", "passed": True}]
+
+
 def validate(
     task,
     *,
@@ -180,6 +222,7 @@ def validate(
             root / config["candidate"]["root"],
             *(root / p for p in config["candidate"]["seeds"]),
         ]
+        checks.extend(_check_seed_regions(root, config, roots))
         baseline = None
         for index, candidate in enumerate(roots):
             for repetition in range(repeats):

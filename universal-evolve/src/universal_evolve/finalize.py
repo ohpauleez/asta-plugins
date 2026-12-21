@@ -8,7 +8,7 @@ from .projector import sync
 from .store import next_id, values
 
 
-def _select(state, *, k, candidates, products, front):
+def _select(state, *, k, candidates, products, front, distinct_fingerprints=False):
     if front:
         return [state["candidates"][cid] for cid in state["run"].get("front", [])]
     if candidates:
@@ -23,14 +23,28 @@ def _select(state, *, k, candidates, products, front):
                 p["best"]["candidate"] for p in values(state["products"])
             )
         ]
-    return selection.ranked(values(state["candidates"]))[:k]
+    ordered = selection.ranked(values(state["candidates"]))
+    if distinct_fingerprints:
+        ordered = selection.distinct_fingerprints(ordered)
+    return ordered[:k]
 
 
-def assess(store, *, seal=False, k=None, candidates=(), products=False, front=False):
+def assess(
+    store,
+    *,
+    seal=False,
+    k=None,
+    candidates=(),
+    products=False,
+    front=False,
+    distinct_fingerprints=False,
+):
     if k is not None and k < 1:
         raise EvolveError("k_must_be_positive", 2)
     # --k chooses the top k; with another selector it would be silently ignored.
     if sum((k is not None, bool(candidates), products, front)) > 1:
+        raise EvolveError("conflicting_candidate_selectors", 2)
+    if distinct_fingerprints and (candidates or products or front):
         raise EvolveError("conflicting_candidate_selectors", 2)
     state = store.read()
     run, config = state["run"], state["run"]["config"]
@@ -53,6 +67,7 @@ def assess(store, *, seal=False, k=None, candidates=(), products=False, front=Fa
         "candidates": candidates,
         "products": products,
         "front": front,
+        "distinct_fingerprints": distinct_fingerprints,
     }
     _select(state, **options)
     final_identity = None

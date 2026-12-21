@@ -18,6 +18,13 @@ Choose the export that matches your denominator:
    `packets.csv` includes **every** issued proposal — including pre-candidate
    failures (`parse_failed`, `out_of_region`, `unsafe_response`, `lease_expired`,
    `abandoned`, `cancelled`, and `duplicate`) that never create a candidate row.
+   To reconcile **100% of total run spend** against `run.json.budgets.observed_cost`
+   (including auxiliary `search.research`, periodic notes, diverse seeds, and
+   evaluator-side model calls), add `--include-auxiliary`:
+
+   ```sh
+   asta evolve packets RUN --include-auxiliary --format csv --spreadsheet-safe > RUN/packets-full.csv
+   ```
 2. **Candidate-conditional analysis (lineage trees, diffs, and evaluated
    candidates only):** export candidate rows:
 
@@ -64,11 +71,14 @@ across many runs (such as a multi-task, multi-arm `benchmark run` matrix CSV):
 
 ## 4. Summarize & index
 
-1. Report key findings grounded in exact numbers from `packets.csv` /
-   `lineage.csv`, explicitly naming the denominator used, whether
-   `history_complete` was true, the evaluation/proposer profiles, and any unknown
-   usage.
-2. Export and register the analysis artifacts under `.asta/evolve/` via
-   `asta-tools:artifacts` and `asta documents --root .asta/evolve add
-   file://ABSOLUTE_PATH ...` (`--root` before `add`), updating
-   `.asta/evolve/index.yaml`.
+1. Read the exported DataVoyager JSON log (`dv-artifacts/data/<uuid>.json` —
+   `asta artifacts --format md` emits raw DataVoyager execution logs as JSON) and
+   write a concise Markdown findings summary (`lineage-analysis-summary.md`)
+   grounded in exact numbers from `packets.csv` / `lineage.csv`, explicitly
+   naming the denominator used (`row_kind == "packet"` vs `--include-auxiliary`),
+   whether `history_complete` was true, the evaluation/proposer profiles, and any
+   unknown usage.
+2. Register the Markdown summary, raw DataVoyager payload, and run report under
+   `.asta/evolve/` via `python3 scripts/index-report.py RUN --extra lineage-analysis-summary.md`
+   or `asta documents --root .asta/evolve add file://ABSOLUTE_PATH ...` (`--root`
+   before `add`), updating `.asta/evolve/index.yaml`.

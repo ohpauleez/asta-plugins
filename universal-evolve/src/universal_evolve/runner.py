@@ -63,7 +63,7 @@ def response_bytes(result):
     )
 
 
-def transport_warning(config, proposer):
+def transport_warning(config, proposer, *, seed_bytes=None):
     """A legal candidate may not fit this proposer's prompt in message mode."""
     if proposer["mode"] != "message":
         return None
@@ -72,9 +72,13 @@ def transport_warning(config, proposer):
     if largest <= limit:
         return None
     who = proposer.get("agent") or proposer["kind"]
+    size_note = (
+        f"; current seed is {seed_bytes} bytes" if seed_bytes is not None else ""
+    )
     return (
-        f"candidate.max_bytes ({largest}) exceeds the {who} prompt limit ({limit} bytes): "
-        "a valid candidate can become too large to send in message mode (packet_too_large)."
+        f"candidate.max_bytes ({largest}) exceeds the {who} prompt limit ({limit} bytes)"
+        f"{size_note}: a valid candidate can become too large to send in message mode "
+        f"(packet_too_large); set candidate.max_bytes <= {limit} if candidates stay smaller."
     )
 
 
@@ -156,7 +160,21 @@ def configure(store, overrides, trust_local, binary, no_cost_limit=False):
             "command": proposer["command"],
             "profile": "cooperative",
         }
-    warning = transport_warning(config, proposer)
+    seed_candidates = [
+        c
+        for c in store.read()["candidates"].values()
+        if c.get("origin") == "seed" and c.get("duplicate_of") is None
+    ]
+    seed_bytes = None
+    if seed_candidates:
+        try:
+            seed_bytes = max(
+                sum(len(v) for v in engine.candidate_files(store, c["id"]).values())
+                for c in seed_candidates
+            )
+        except EvolveError:
+            seed_bytes = None
+    warning = transport_warning(config, proposer, seed_bytes=seed_bytes)
     warnings = [warning] if warning else []
     research_settings = config["search"].get("research")
     if research_settings and proposer["kind"] == "headless":

@@ -590,18 +590,25 @@ def status(run, brief):
 @click.option("--k", type=click.IntRange(1))
 @click.option("--out", type=click.Path(path_type=Path))
 @click.option("--front", is_flag=True)
-def best(run, k, out, front):
+@click.option(
+    "--distinct-fingerprints",
+    is_flag=True,
+    help="Select at most one candidate per non-null behaviour fingerprint.",
+)
+def best(run, k, out, front, distinct_fingerprints):
     with run_store(run) as store:
-        if front and k is not None:
+        if front and (k is not None or distinct_fingerprints):
             raise EvolveError("conflicting_candidate_selectors", 2)
         if front and not store.read()["run"]["config"].get("objectives"):
             raise EvolveError("front_requires_objectives")
         rows = {row["id"]: row for row in report.lineage(store)}
-        candidates = (
-            [rows[cid] for cid in store.read()["run"].get("front", [])]
-            if front
-            else engine.selection.ranked(report.lineage(store))[: k or 1]
-        )
+        if front:
+            candidates = [rows[cid] for cid in store.read()["run"].get("front", [])]
+        else:
+            ordered = engine.selection.ranked(report.lineage(store))
+            if distinct_fingerprints:
+                ordered = engine.selection.distinct_fingerprints(ordered)
+            candidates = ordered[: k or 1]
         if out:
             if len(candidates) != 1:
                 raise EvolveError("best_out_requires_exactly_one_candidate")
@@ -633,11 +640,16 @@ def lineage(run, format_, include_private, spreadsheet_safe):
     "--format", "format_", type=click.Choice(["jsonl", "csv"]), default="jsonl"
 )
 @click.option("--include-private", is_flag=True)
+@click.option("--include-auxiliary", is_flag=True)
 @click.option("--spreadsheet-safe", is_flag=True)
-def packets(run, format_, include_private, spreadsheet_safe):
+def packets(run, format_, include_private, include_auxiliary, spreadsheet_safe):
     """Export one row per issued packet, left-joined with candidate outcomes and usage."""
     with run_store(run) as store:
-        rows = report.packets(store, include_private=include_private)
+        rows = report.packets(
+            store,
+            include_private=include_private,
+            include_auxiliary=include_auxiliary,
+        )
         click.echo(
             report.rows_csv(rows, spreadsheet_safe=spreadsheet_safe)
             if format_ == "csv"
@@ -669,10 +681,21 @@ def products(run, key, format_):
 @click.argument("run", type=click.Path(path_type=Path))
 @click.option("--k", type=click.IntRange(1))
 @click.option("--front", is_flag=True)
-def finalize_command(run, k, front):
+@click.option(
+    "--distinct-fingerprints",
+    is_flag=True,
+    help="Select at most one candidate per non-null behaviour fingerprint.",
+)
+def finalize_command(run, k, front, distinct_fingerprints):
     """Seal first, then assess; never changes the development ranking."""
     with run_store(run) as store:
-        result = finalize.assess(store, seal=True, k=k, front=front)
+        result = finalize.assess(
+            store,
+            seal=True,
+            k=k,
+            front=front,
+            distinct_fingerprints=distinct_fingerprints,
+        )
         emit(result)
         if result["status"] == "no_ranked_candidates":
             raise click.exceptions.Exit(3)
@@ -684,12 +707,22 @@ def finalize_command(run, k, front):
 @click.option("--candidate", multiple=True)
 @click.option("--products", "use_products", is_flag=True)
 @click.option("--front", is_flag=True)
-def verify(run, k, candidate, use_products, front):
+@click.option(
+    "--distinct-fingerprints",
+    is_flag=True,
+    help="Select at most one candidate per non-null behaviour fingerprint.",
+)
+def verify(run, k, candidate, use_products, front, distinct_fingerprints):
     """Independent re-verification, only for final.kind=verify."""
     with run_store(run) as store:
         emit(
             finalize.assess(
-                store, k=k, candidates=candidate, products=use_products, front=front
+                store,
+                k=k,
+                candidates=candidate,
+                products=use_products,
+                front=front,
+                distinct_fingerprints=distinct_fingerprints,
             )
         )
 
@@ -1203,7 +1236,7 @@ def doctor(task):
         "headless_installation": {
             "supported_source": headless_runtime.sdk_pin(),
             "sdk": headless_runtime.sdk_provenance(),
-            "notice": "SDK and executable are separate; versions alone cannot identify main. See docs/headless.md.",
+            "notice": "SDK and executable are separate; versions alone cannot identify main. See README.md and scripts/install-headless.py.",
         },
         # search.research's default literature command.
         "asta": shutil.which("asta"),

@@ -9,7 +9,7 @@ complete** — all nine §12.4 research workflows, `asta-assistant` routing, pos
 `note add --research-step`, unbiased `packets` export), and all §16 Phase 4 end-to-end acceptance runs completed
 (25 artifacts indexed under `.asta/evolve/`; 10 live engine runs, 51 model calls, `$0.185414` observed `native-reported`
 cost under a `$100` cap, 0 unknown usage, plus 4 `asta literature find`, 2 hosted `asta analyze-data`, and 1 hosted
-`asta generate-theories` run using 11 credits); the full engine suite passes **925 tests with 6 host-dependent skips**.
+`asta generate-theories` run using 11 credits); the full engine suite passes **930 tests with 6 host-dependent skips**.
 Locked finals, hosted CI, containment/long-harness acceptance, and the repository/release split remain open. No release
 or full v0.1.0 acceptance is implied.
 
@@ -47,6 +47,26 @@ Under an explicit `$100` spending cap, all §16 Phase 4 acceptance checks comple
 - **`replicate` (`function-minimization`, 6 runs, `split/contained`, `$0.109344`):** 5 independent replicates from `TASK`'s
   original seed vs equal-budget single-incumbent `(1+1)` baseline finalized on fresh unexposed `five-new-functions-rep-v2`:
   3/5 wins → honest verdict **`not replicated`** (threshold ≥ 4/5).
+
+### Post-improvement Round 2 re-evaluation (2026-12-21; Items 1, 3, 4, 5, 7, 8)
+
+All 10 live workflows plus hosted `asta analyze-data` (`8d00a501`) were re-run after applying Items 1, 3, 4, 5, 7, and 8
+(total Round 2 observed cost `$0.206963` = `$0.190856` across 10 completed runs + `$0.016107` on one SIGTERM-interrupted
+baseline `r-20261221-s75kl5` that stopped cleanly with `0` unknown usage; combined Round 1 + Round 2 spend `$0.392377`,
+`0` unknown usage):
+
+- **Deterministic contract improvements:** `validate` now rejects mismatched shared-seed protected regions before `start`
+  (`passed: false`, exit 3); `doctor --json` has no stale `docs/headless.md` link; preflight prompt-size warnings across
+  the 10 completed runs dropped from **10 → 0** (`candidate.max_bytes = 65536`); `packets --include-auxiliary` reconciled
+  **100%** of `run.json.budgets.observed_cost` (`$0.00` gap vs Round 1's `$0.0013` auxiliary gap); `verify --k 3
+  --distinct-fingerprints` eliminated functional-twin verification waste (**2/3 → 3/3** distinct packings on
+  `circle-packing-26`); `scripts/index-report.py` verified SHA-256 hashes and indexed every run in one command; and
+  DataVoyager's JSON log was synthesized into `lineage-analysis-summary.md`.
+- **Live score observations (exploratory, includes LLM stochastic variance):** `circle-packing-26` verified score rose
+  from `2.541421` → **`2.634900`** (0 functional duplicates under `search.dedup = "behavior"`); `symbolic-regression`
+  held-out NMSE improved from `7.808645` → **`0.248585`**; `falsify` again falsified in 1 proposal (`+0.040000`);
+  `reproduce-published` reached `0.004122` held-out regret (vs Nelder-Mead's `0.014808`); `replicate` on fresh
+  `five-new-functions-rep-v3` scored **5/5** wins (`replicated`) vs 3/5 on `rep-v2`.
 
 ## Completed feature-study readiness follow-up (2026-12-20)
 
