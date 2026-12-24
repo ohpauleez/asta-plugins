@@ -79,7 +79,7 @@ npx skills add allenai/asta-plugins -g -a opencode
 `asta-flows`, `asta-assistant`, `asta-dev` and `asta-evolve` require `asta-tools`. Claude Code
 installs dependencies automatically. The default `npx plugins add` and `npx skills add`
 commands install all five groups. `asta-evolve` also requires `asta-flows`, and `asta-assistant`
-also requires `asta-evolve`. For selective npx installs, include `asta-tools` alongside the layer you select.
+also requires `asta-flows` and `asta-evolve`. For selective npx installs, include `asta-tools` alongside the layer you select.
 
 OpenCode 2.4.4 and newer load the skills natively. Restart OpenCode after
 installing. The plugin hooks are Claude Code/Codex-only: on OpenCode, the

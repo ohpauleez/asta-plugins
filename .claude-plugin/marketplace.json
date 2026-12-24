@@ -76,6 +76,7 @@
       "strict": false,
       "dependencies": [
         "asta-tools",
+        "asta-flows",
         "asta-evolve"
       ]
     },
